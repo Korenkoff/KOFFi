@@ -33,6 +33,61 @@ public func saveDumpFile(defaultName: String) -> URL? {
     return panel.runModal() == .OK ? panel.url : nil
 }
 
+/// Нативный Liquid Glass сегментный переключатель без багов переполнения NSSegmentedControl.
+/// Всегда занимает точный собственный размер, не залезает на соседние элементы и плавно анимирует пилюлю.
+struct GlassSegmentedControl<Option: Hashable>: View {
+    let options: [Option]
+    @Binding var selection: Option
+    let title: (Option) -> String
+
+    @Namespace private var pillNamespace
+    @State private var hoveredOption: Option?
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.self) { option in
+                let isSelected = (option == selection)
+                let isHovered = (hoveredOption == option && !isSelected)
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        selection = option
+                    }
+                } label: {
+                    Text(title(option))
+                        .font(.caption.weight(isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Color.white : (isHovered ? Color.primary : Color.secondary))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 5)
+                        .background {
+                            if isSelected {
+                                Capsule()
+                                    .fill(Color.accentColor)
+                                    .matchedGeometryEffect(id: "koffiSegmentPill", in: pillNamespace)
+                            } else if isHovered {
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.08))
+                            }
+                        }
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering in
+                    if hovering {
+                        hoveredOption = option
+                    } else if hoveredOption == option {
+                        hoveredOption = nil
+                    }
+                }
+            }
+        }
+        .padding(3)
+        .koffiGlassCapsule()
+        .fixedSize(horizontal: true, vertical: false)
+    }
+}
+
 /// Единая строка списка со стеклянным hover-эффектом и мягким разделителем (убирает дублирование в 6 экранах).
 struct GlassListRow<Content: View>: View {
     var horizontalPadding: CGFloat = 12

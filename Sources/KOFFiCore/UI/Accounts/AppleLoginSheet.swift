@@ -12,16 +12,27 @@ struct AppleLoginSheet: View {
     @State private var authCode = ""
     @State private var needs2FA = false
     @State private var errorMsg = ""
+    @State private var loginTask: Task<Void, Never>?
 
     private let regions = ["RU", "US", "IN", "TR", "KZ", "BY", "GB"]
+
+    private func cancelAndClose() {
+        loginTask?.cancel()
+        loginTask = nil
+        password = ""
+        authCode = ""
+        dismiss()
+    }
 
     private func submit() {
         guard !email.isEmpty, !password.isEmpty, (!needs2FA || !authCode.isEmpty), !state.isBusy else { return }
         errorMsg = ""
-        Task {
+        loginTask?.cancel()
+        loginTask = Task {
             let res = await state.addAndLoginAccount(
                 label: label, email: email, password: password, region: region, authCode: authCode
             )
+            guard !Task.isCancelled else { return }
             switch res {
             case .success:
                 password = ""
@@ -39,7 +50,7 @@ struct AppleLoginSheet: View {
         VStack(spacing: 16) {
             HStack {
                 Spacer()
-                Button { password = ""; dismiss() } label: {
+                Button { cancelAndClose() } label: {
                     Image(systemName: "xmark")
                 }
                 .koffiGlassIconButton()
@@ -56,11 +67,40 @@ struct AppleLoginSheet: View {
                     HStack(spacing: 8) {
                         TextField("Название (например: Банки РФ)", text: $label)
                             .koffiInputField()
-                        Picker("Регион", selection: $region) {
-                            ForEach(regions, id: \.self) { Text($0).tag($0) }
+                        Menu {
+                            ForEach(regions, id: \.self) { r in
+                                Button {
+                                    region = r
+                                } label: {
+                                    if region == r {
+                                        Label(r, systemImage: "checkmark")
+                                    } else {
+                                        Text(r)
+                                    }
+                                }
+                            }
+                        } label: {
+                            HStack(spacing: 4) {
+                                Text(region)
+                                    .font(.body.weight(.medium))
+                                Image(systemName: "chevron.up.chevron.down")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                            .background(
+                                RoundedRectangle(cornerRadius: KoffiRadius.field, style: .continuous)
+                                    .fill(Color.primary.opacity(0.06))
+                            )
+                            .overlay(
+                                RoundedRectangle(cornerRadius: KoffiRadius.field, style: .continuous)
+                                    .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.9)
+                            )
                         }
-                        .labelsHidden()
-                        .frame(width: 78)
+                        .menuStyle(.borderlessButton)
+                        .fixedSize()
+                        .help("Регион App Store")
                     }
                     TextField("Email Apple Account", text: $email)
                         .koffiInputField()
@@ -88,13 +128,14 @@ struct AppleLoginSheet: View {
                 HStack {
                     if needs2FA {
                         Button("Назад") {
+                            loginTask?.cancel()
                             needs2FA = false
                             authCode = ""
                             errorMsg = ""
                         }
                         .koffiGlassButton()
                     } else {
-                        Button("Отмена") { password = ""; dismiss() }
+                        Button("Отмена") { cancelAndClose() }
                             .koffiGlassButton()
                     }
                     Spacer()
@@ -112,6 +153,10 @@ struct AppleLoginSheet: View {
         .frame(width: 410)
         .onAppear {
             if let prefill { label = prefill.label; region = prefill.region; email = prefill.email }
+        }
+        .onDisappear {
+            loginTask?.cancel()
+            loginTask = nil
         }
     }
 }

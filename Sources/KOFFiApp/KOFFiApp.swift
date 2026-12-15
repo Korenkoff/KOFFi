@@ -6,17 +6,23 @@ import KOFFiCore
 final class KOFFiAppDelegate: NSObject, NSApplicationDelegate {
     var onOpenIPAs: (([URL]) -> Void)?
     var onBecomeActive: (() -> Void)?
+    var onTerminate: (() -> Void)?
     private var bufferedOpenURLs: [URL] = []
 
-    func bind(state: AppState) {
+    func bind(state: AppState, onDismissWizardIfReady: @escaping () -> Void) {
         onOpenIPAs = { [weak state] urls in
             if let ipa = urls.first(where: { $0.pathExtension.lowercased() == "ipa" }) {
+                onDismissWizardIfReady()
                 state?.openIncomingIPA(url: ipa)
+                NSApp.activate()
             }
         }
         onBecomeActive = { [weak state] in
             guard let state, !state.isBusy else { return }
             Task { await state.refreshDevices(silent: true) }
+        }
+        onTerminate = { [weak state] in
+            state?.shutdown()
         }
         if !bufferedOpenURLs.isEmpty {
             let pending = bufferedOpenURLs
@@ -40,7 +46,11 @@ final class KOFFiAppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        KeychainVault.shared.clearActiveIpatoolSlotSync()
+        if let onTerminate {
+            onTerminate()
+        } else {
+            KeychainVault.shared.clearActiveIpatoolSlotSync()
+        }
     }
 }
 
@@ -81,7 +91,11 @@ struct KOFFiApp: App {
             }
             .environment(state)
             .onAppear {
-                appDelegate.bind(state: state)
+                appDelegate.bind(state: state) {
+                    if state.missingRequiredTools.isEmpty {
+                        wizardDismissed = true
+                    }
+                }
             }
         }
         .windowStyle(.automatic)

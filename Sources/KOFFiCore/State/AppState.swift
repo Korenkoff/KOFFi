@@ -13,7 +13,7 @@ public enum LoginOutcome: Sendable {
 @Observable
 public final class AppState {
     public static var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.24"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.25"
     }
 
     @ObservationIgnored private static let logTimeFormatter: DateFormatter = {
@@ -42,7 +42,9 @@ public final class AppState {
     public var signedRecords: [SignedAppRecord] = []
 
     // Библиотеки аккаунтов и кэш проверки наличия
-    public var accountLibraries: [String: [AccountLibraryItem]] = [:]
+    public var accountLibraries: [String: [AccountLibraryItem]] = [:] {
+        didSet { rebuildAccountLibraryIndices() }
+    }
     public var ownershipCache: [String: Bool] = [:]
     public var checkingOwnershipKeys: Set<String> = []
     public var accountLibraryError: String = ""
@@ -90,6 +92,7 @@ public final class AppState {
     public var prefillAccountForLogin: AppleAccountProfile? = nil
     public var showSafetyGuideSheet: Bool = false
     public var openLogsSignal: Int = 0
+    public var openProToolsSignal: Int = 0
     public var showManualAddSheet: Bool = false
 
     // Настройки
@@ -117,11 +120,14 @@ public final class AppState {
     public var currentOperationTitle: String = ""
     public var batchCompletedCount: Int = 0
     public var batchTotalCount: Int = 0
+    public var canCancelCurrentOperation: Bool = false
 
-    // Индексы (не требуют наблюдения при записи целиком, перестраиваются при изменении каталога)
+    // Индексы (не требуют наблюдения при записи целиком, перестраиваются при изменении каталога/библиотек)
     @ObservationIgnored internal var catalogSearchIndex: [String: String] = [:]
     @ObservationIgnored internal var availabilityByAppId: [String: AvailabilityMeta] = [:]
     @ObservationIgnored internal var availabilityByBundleId: [String: (appId: String, meta: AvailabilityMeta)] = [:]
+    @ObservationIgnored internal var ownedAppIdsByAccount: [String: Set<String>] = [:]
+    @ObservationIgnored internal var ownedBundleIdsByAccount: [String: Set<String>] = [:]
     @ObservationIgnored internal let ioQueue = DispatchQueue(label: "com.koffi.io", qos: .utility)
     @ObservationIgnored internal let supportDir: URL
     @ObservationIgnored internal let defaultDownloadsDir: URL
@@ -129,9 +135,13 @@ public final class AppState {
     @ObservationIgnored internal let usbMonitor = USBDeviceMonitor()
     @ObservationIgnored internal nonisolated(unsafe) var fallbackPollTask: Task<Void, Never>?
     @ObservationIgnored internal nonisolated(unsafe) var statusDismissTask: Task<Void, Never>?
-    @ObservationIgnored internal var currentOperationTask: Task<Void, Never>?
+    @ObservationIgnored internal var currentOperationTask: Task<Void, Never>? {
+        didSet { canCancelCurrentOperation = (currentOperationTask != nil) }
+    }
     @ObservationIgnored internal var pendingWorkQueue: [QueuedWorkItem] = []
     @ObservationIgnored internal var isProcessingOperationQueue = false
+    @ObservationIgnored internal var isRefreshingDevices = false
+    @ObservationIgnored internal var needsRescanLibrary = false
     @ObservationIgnored internal var detailsAttemptedForUDID: String?
     @ObservationIgnored internal var localIPACache: [String: LocalIPAFile] = [:]
     @ObservationIgnored internal var searchGeneration: Int = 0
@@ -177,13 +187,15 @@ public final class AppState {
 
     public init() {
         let fm = FileManager.default
-        let appSupportBase = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let appSupportBase = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let supDir = appSupportBase.appendingPathComponent("KOFFi", isDirectory: true)
         try? fm.createDirectory(at: supDir, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: supDir.path)
         self.supportDir = supDir
 
-        let defDl = fm.urls(for: .downloadsDirectory, in: .userDomainMask).first!
+        let defDl = (fm.urls(for: .downloadsDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Downloads", isDirectory: true))
             .appendingPathComponent("KOFFi", isDirectory: true)
         try? fm.createDirectory(at: defDl, withIntermediateDirectories: true)
         self.defaultDownloadsDir = defDl
@@ -193,6 +205,7 @@ public final class AppState {
         detectTools(forceReset: false)
         rebuildCategories()
         rebuildAvailabilityIndices()
+        rebuildAccountLibraryIndices()
         isInitializing = false
         startDeviceMonitor()
         NotificationHelper.shared.syncExpiringSignatureNotifications(records: signedRecords)
@@ -202,6 +215,14 @@ public final class AppState {
             await scanLocalLibrary()
             await syncAllCatalogs(silent: true)
         }
+    }
+
+    public func shutdown() {
+        usbMonitor.stop()
+        fallbackPollTask?.cancel()
+        statusDismissTask?.cancel()
+        currentOperationTask?.cancel()
+        KeychainVault.shared.clearActiveIpatoolSlotSync()
     }
 
     deinit {
@@ -323,6 +344,11 @@ public final class AppState {
     public func openLogsFromMenu() {
         selectedTab = .settings
         openLogsSignal += 1
+    }
+
+    public func openProToolsInSettings() {
+        selectedTab = .settings
+        openProToolsSignal += 1
     }
 
     // MARK: - Хранилище

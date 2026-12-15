@@ -205,6 +205,8 @@ extension AppState {
             )
             await IconManager.shared.extractAndCacheIcon(fromIPA: outFile, cacheKey: app.id)
             await scanLocalLibrary()
+            progressValue = nil
+            progressDetail = ""
             statusText = "«\(app.name)» скачано (\(edition.title))"
             if installAfter {
                 if selectedDeviceUDID != nil {
@@ -317,6 +319,8 @@ extension AppState {
             }
             await scanLocalLibrary()
 
+            progressValue = nil
+            progressDetail = ""
             statusText = "«\(title)» скачано"
             if installAfter {
                 if selectedDeviceUDID != nil {
@@ -348,9 +352,10 @@ extension AppState {
         let verSuffix = externalVersionId.isEmpty ? "" : "_v\(sanitizeFilenamePart(externalVersionId))"
 
         let finalName = "\(safeTag)_\(safeRegion)\(verSuffix).ipa"
+        let fm = FileManager.default
+        try? fm.createDirectory(at: downloadsDir, withIntermediateDirectories: true)
         let finalURL = downloadsDir.appendingPathComponent(finalName)
         let partURL = downloadsDir.appendingPathComponent(".\(finalName).part")
-        let fm = FileManager.default
         try? fm.removeItem(at: partURL)
 
         var baseArgs = ["--non-interactive", "download", "-o", partURL.path]
@@ -430,12 +435,14 @@ extension AppState {
     }
 
     public func installIPA(path: String, displayName: String = "", targetUDID: String? = nil) {
-        let title = displayName.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : displayName
+        guard !pymobiledevice3Path.isEmpty else { statusText = "Движок установки не найден"; return }
         let resolvedUDID = targetUDID ?? selectedDeviceUDID
+        guard let resolvedUDID else { statusText = "Подключите iPhone кабелем к Mac"; return }
+        let title = displayName.isEmpty ? URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent : displayName
         let deviceName = devices.first(where: { $0.udid == resolvedUDID })?.name ?? "iPhone"
         enqueueOperation(title: "Установка «\(title)»", subtitle: deviceName) { [weak self] in
             guard let self else { return }
-            await self.installIPAInternal(path: path, displayName: title, targetUDID: resolvedUDID ?? self.selectedDeviceUDID)
+            await self.installIPAInternal(path: path, displayName: title, targetUDID: resolvedUDID)
         }
     }
 
@@ -493,6 +500,7 @@ extension AppState {
                 return
             }
 
+            try? FileManager.default.createDirectory(at: self.downloadsDir, withIntermediateDirectories: true)
             let signedPath = self.downloadsDir.appendingPathComponent("\(baseName)_signed.ipa").path
             var args = ["-k", p12Path, "-m", provisionPath, "-o", signedPath]
             if !p12Password.isEmpty { args.append(contentsOf: ["-p", p12Password]) }

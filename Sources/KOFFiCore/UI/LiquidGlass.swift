@@ -180,6 +180,14 @@ public extension View {
         }
     }
 
+    @ViewBuilder
+    func koffiGlassMenu(prominent: Bool = false) -> some View {
+        self
+            .menuStyle(.button)
+            .koffiGlassButton(prominent: prominent)
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
     func koffiInputField(
         cornerRadius: CGFloat = KoffiRadius.field,
         verticalPadding: CGFloat = 8

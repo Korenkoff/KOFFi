@@ -448,9 +448,17 @@ public struct SignedAppRecord: Identifiable, Codable, Hashable, Sendable {
 }
 
 public struct PendingResignRequest: Equatable, Sendable {
+    public let id: UUID
     public let ipaPath: String
     public let accountEmail: String
     public let isPaidDev: Bool
+
+    public init(id: UUID = UUID(), ipaPath: String, accountEmail: String, isPaidDev: Bool) {
+        self.id = id
+        self.ipaPath = ipaPath
+        self.accountEmail = accountEmail
+        self.isPaidDev = isPaidDev
+    }
 }
 
 public struct QueuedOperationSummary: Identifiable, Equatable, Sendable {
@@ -474,6 +482,15 @@ public enum StoreSortOption: String, CaseIterable, Identifiable, Sendable {
     case newestFirst = "Сначала свежие"
 
     public var id: String { rawValue }
+
+    public var shortTitle: String {
+        switch self {
+        case .defaultOrder: return "Сортировка"
+        case .nameAsc: return "А–Я"
+        case .availableFirst: return "В App Store"
+        case .newestFirst: return "Свежие"
+        }
+    }
 }
 
 public enum LibrarySortOption: String, CaseIterable, Identifiable, Sendable {

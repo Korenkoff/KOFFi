@@ -31,16 +31,15 @@ private struct AccountLibraryRowView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 6) {
-                    if isHovering {
-                        Button(action: onVersions) {
-                            Image(systemName: "clock.arrow.circlepath")
-                                .foregroundStyle(.primary)
-                        }
-                        .help("Выбрать старую версию")
-                        .koffiGlassIconButton()
-                        .controlSize(.small)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                    Button(action: onVersions) {
+                        Image(systemName: "clock.arrow.circlepath")
+                            .foregroundStyle(.primary)
                     }
+                    .help("Выбрать старую версию")
+                    .koffiGlassIconButton()
+                    .controlSize(.small)
+                    .opacity(isHovering ? 1.0 : 0.40)
+                    .animation(.easeOut(duration: 0.14), value: isHovering)
 
                     Button(action: onDownload) {
                         Text(actionLabel)

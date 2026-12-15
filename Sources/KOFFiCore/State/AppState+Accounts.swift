@@ -2,6 +2,26 @@ import Foundation
 import WebKit
 
 extension AppState {
+    internal func rebuildAccountLibraryIndices() {
+        var appIdsMap: [String: Set<String>] = [:]
+        var bundlesMap: [String: Set<String>] = [:]
+        appIdsMap.reserveCapacity(accountLibraries.count)
+        bundlesMap.reserveCapacity(accountLibraries.count)
+        for (accKey, items) in accountLibraries {
+            var ids = Set<String>()
+            var bundles = Set<String>()
+            ids.reserveCapacity(items.count)
+            for item in items {
+                if !item.appId.isEmpty { ids.insert(item.appId) }
+                if !item.bundleId.isEmpty { bundles.insert(item.bundleId.lowercased()) }
+            }
+            appIdsMap[accKey] = ids
+            bundlesMap[accKey] = bundles
+        }
+        ownedAppIdsByAccount = appIdsMap
+        ownedBundleIdsByAccount = bundlesMap
+    }
+
     public func ownershipKey(accountId: UUID, appId: String, bundleId: String) -> String {
         let target = !appId.isEmpty ? appId : bundleId.lowercased()
         return "\(accountId.uuidString)::\(target)"
@@ -14,11 +34,11 @@ extension AppState {
         if let cached = ownershipCache[key] {
             return cached ? .owned : .notOwned
         }
-        let items = accountLibraries[accountId.uuidString] ?? []
-        if items.contains(where: {
-            (!edition.appId.isEmpty && $0.appId == edition.appId) ||
-            (!edition.bundleId.isEmpty && $0.bundleId.lowercased() == edition.bundleId.lowercased())
-        }) {
+        let accKey = accountId.uuidString
+        if !edition.appId.isEmpty, ownedAppIdsByAccount[accKey]?.contains(edition.appId) == true {
+            return .owned
+        }
+        if !edition.bundleId.isEmpty, ownedBundleIdsByAccount[accKey]?.contains(edition.bundleId.lowercased()) == true {
             return .owned
         }
         return .unknown
@@ -381,6 +401,10 @@ extension AppState {
                 statusText = "Аккаунт «\(profile.label)» готов к работе"
                 return .success
             }
+        } catch is CancellationError {
+            await KeychainVault.shared.clearActiveIpatoolSlot()
+            statusText = "Вход отменён"
+            return .failed("Вход отменён.")
         } catch {
             await KeychainVault.shared.clearActiveIpatoolSlot()
             statusText = "Ошибка входа"

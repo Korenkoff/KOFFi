@@ -46,7 +46,7 @@ struct SettingsView: View {
         @Bindable var state = state
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Настройки").font(.largeTitle.bold())
+                Text("Настройки").font(.title2.bold())
 
                 SectionCard(title: "База приложений", icon: "icloud.and.arrow.down") {
                     HStack {
@@ -181,14 +181,20 @@ struct SettingsView: View {
                 .padding(18)
                 .koffiGlassPanel(cornerRadius: KoffiRadius.large)
             }
-            .padding(24)
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
         }
         .onAppear {
             if !state.missingRequiredTools.isEmpty { showProTools = true }
+            if state.openProToolsSignal > 0 { showProTools = true }
             if state.openLogsSignal > 0 {
                 showProTools = true
                 showLogs = true
             }
+        }
+        .onChange(of: state.openProToolsSignal) { _, _ in
+            showProTools = true
         }
         .onChange(of: state.openLogsSignal) { _, _ in
             showProTools = true

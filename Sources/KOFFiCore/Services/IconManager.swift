@@ -25,6 +25,8 @@ public final class IconManager {
         return c
     }()
     @ObservationIgnored private var slots: [String: IconSlot] = [:]
+    @ObservationIgnored private var populatedSlotOrder: [String] = []
+    @ObservationIgnored private let maxPopulatedSlots = 260
     @ObservationIgnored private var inFlight: Set<String> = []
     @ObservationIgnored private var attemptedKeys: Set<String> = []
     @ObservationIgnored private var pendingApps: [String: CatalogApp] = [:]
@@ -45,7 +47,9 @@ public final class IconManager {
     @ObservationIgnored private let cacheDir: URL
 
     private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let dir = base.appendingPathComponent("KOFFi/IconCacheV2", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         self.cacheDir = dir
@@ -93,18 +97,20 @@ public final class IconManager {
         memoryCache.removeAllObjects()
         for slot in slots.values { slot.image = nil }
         slots.removeAll()
+        populatedSlotOrder.removeAll()
         attemptedKeys.removeAll()
+        inFlight.removeAll()
+        cacheGeneration += 1
         let dir = cacheDir
         DispatchQueue.global(qos: .utility).async {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         }
-        cacheGeneration += 1
     }
 
     public func loadIfNeeded(for app: CatalogApp) {
         if let cached = memoryCache.object(forKey: app.id as NSString) {
-            slot(for: app.id).image = cached
+            publishInMemory(cached, for: app.id, generation: cacheGeneration)
             return
         }
         if inFlight.contains(app.id) || attemptedKeys.contains(app.id) || pendingApps[app.id] != nil {
@@ -113,13 +119,14 @@ public final class IconManager {
 
         let dir = cacheDir
         let key = app.id
+        let gen = cacheGeneration
         inFlight.insert(key)
         Task { [weak self] in
             let diskImg = await Self.loadDiskImageOffMain(in: dir, for: key)
-            guard let self else { return }
+            guard let self, self.cacheGeneration == gen else { return }
             if let diskImg {
                 self.inFlight.remove(key)
-                self.publishInMemory(diskImg, for: key)
+                self.publishInMemory(diskImg, for: key, generation: gen)
                 return
             }
             self.inFlight.remove(key)
@@ -132,7 +139,7 @@ public final class IconManager {
     public func loadIfNeededForLocalIPA(_ file: LocalIPAFile) {
         let key = file.iconCacheKey
         if let cached = memoryCache.object(forKey: key as NSString) {
-            slot(for: key).image = cached
+            publishInMemory(cached, for: key, generation: cacheGeneration)
             return
         }
         if inFlight.contains(key) || attemptedKeys.contains(key) {
@@ -140,17 +147,21 @@ public final class IconManager {
         }
         let dir = cacheDir
         let ipaPath = file.path
+        let gen = cacheGeneration
         inFlight.insert(key)
         Task { [weak self] in
             guard let self else { return }
             defer {
-                self.inFlight.remove(key)
-                self.attemptedKeys.insert(key)
+                if self.cacheGeneration == gen {
+                    self.inFlight.remove(key)
+                    self.attemptedKeys.insert(key)
+                }
             }
             if let diskImg = await Self.loadDiskImageOffMain(in: dir, for: key) {
-                self.publishInMemory(diskImg, for: key)
+                self.publishInMemory(diskImg, for: key, generation: gen)
                 return
             }
+            guard self.cacheGeneration == gen else { return }
             await self.extractAndCacheIcon(fromIPA: ipaPath, cacheKey: key)
         }
     }
@@ -158,7 +169,7 @@ public final class IconManager {
     /// Батчевая подгрузка иконок для «Мой iPhone» и «Библиотека аккаунта» (без сотен параллельных запросов).
     public func loadIfNeededForIdentifier(cacheKey: String, appId: String, bundleId: String, name: String, iconUrl: String? = nil) {
         if let cached = memoryCache.object(forKey: cacheKey as NSString) {
-            slot(for: cacheKey).image = cached
+            publishInMemory(cached, for: cacheKey, generation: cacheGeneration)
             return
         }
         if inFlight.contains(cacheKey) || attemptedKeys.contains(cacheKey) || pendingIdentifiers[cacheKey] != nil {
@@ -166,13 +177,14 @@ public final class IconManager {
         }
 
         let dir = cacheDir
+        let gen = cacheGeneration
         inFlight.insert(cacheKey)
         Task { [weak self] in
             let diskImg = await Self.loadDiskImageOffMain(in: dir, for: cacheKey)
-            guard let self else { return }
+            guard let self, self.cacheGeneration == gen else { return }
             self.inFlight.remove(cacheKey)
             if let diskImg {
-                self.publishInMemory(diskImg, for: cacheKey)
+                self.publishInMemory(diskImg, for: cacheKey, generation: gen)
                 return
             }
             self.pendingIdentifiers[cacheKey] = IdentifierRequest(
@@ -202,6 +214,7 @@ public final class IconManager {
     }
 
     private func processNextIdentifierBatch() async {
+        let gen = cacheGeneration
         var batch: [IdentifierRequest] = []
         while batch.count < 16 && !pendingIdentifierOrder.isEmpty {
             let key = pendingIdentifierOrder.removeFirst()
@@ -279,12 +292,13 @@ public final class IconManager {
                 }
                 for await (key, thumb) in group {
                     if let thumb {
-                        self.publishInMemory(thumb, for: key)
+                        self.publishInMemory(thumb, for: key, generation: gen)
                     }
                 }
             }
         }
 
+        guard self.cacheGeneration == gen else { return }
         for req in batch {
             inFlight.remove(req.cacheKey)
             attemptedKeys.insert(req.cacheKey)
@@ -352,6 +366,7 @@ public final class IconManager {
     }
 
     private func processNextBatch() async {
+        let gen = cacheGeneration
         var batch: [CatalogApp] = []
         while batch.count < 16 && !pendingOrder.isEmpty {
             let id = pendingOrder.removeFirst()
@@ -454,13 +469,14 @@ public final class IconManager {
                 }
                 for await (appId, thumb) in group {
                     if let thumb {
-                        self.publishInMemory(thumb, for: appId)
+                        self.publishInMemory(thumb, for: appId, generation: gen)
                         resolvedIds.insert(appId)
                     }
                 }
             }
         }
 
+        guard self.cacheGeneration == gen else { return }
         for app in batch {
             inFlight.remove(app.id)
             if resolvedIds.contains(app.id) || lookupSucceeded {
@@ -469,10 +485,26 @@ public final class IconManager {
         }
     }
 
-    private func publishInMemory(_ image: NSImage, for key: String) {
+    private func publishInMemory(_ image: NSImage, for key: String, generation: Int? = nil) {
+        if let generation, generation != cacheGeneration { return }
         let cost = Int(image.size.width * image.size.height * 4)
         memoryCache.setObject(image, forKey: key as NSString, cost: max(1024, cost))
         slot(for: key).image = image
+
+        if let idx = populatedSlotOrder.firstIndex(of: key) {
+            populatedSlotOrder.remove(at: idx)
+        }
+        populatedSlotOrder.append(key)
+
+        // Ограничиваем число сильных ссылок на NSImage в слотах (LRU) синхронно с NSCache.
+        // Вытесненные слоты мгновенно подхватят PNG из IconCacheV2 на диске при обратной прокрутке.
+        while populatedSlotOrder.count > maxPopulatedSlots {
+            let evictedKey = populatedSlotOrder.removeFirst()
+            if evictedKey != key {
+                slots[evictedKey]?.image = nil
+                attemptedKeys.remove(evictedKey)
+            }
+        }
     }
 
     private nonisolated static func loadDiskImageOffMain(in cacheDir: URL, for key: String) async -> NSImage? {
@@ -514,6 +546,7 @@ public final class IconManager {
         ) else { return image }
 
         NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         NSColor.white.setFill()
         NSRect(x: 0, y: 0, width: size, height: size).fill()
@@ -532,7 +565,6 @@ public final class IconManager {
             height: drawH
         )
         image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-        NSGraphicsContext.restoreGraphicsState()
 
         let out = NSImage(size: NSSize(width: size, height: size))
         out.addRepresentation(rep)
@@ -557,10 +589,10 @@ public final class IconManager {
             return (image, png)
         }
         NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
         NSGraphicsContext.current?.imageInterpolation = .high
         image.draw(in: NSRect(x: 0, y: 0, width: maxSide, height: maxSide), from: .zero, operation: .copy, fraction: 1.0)
-        NSGraphicsContext.restoreGraphicsState()
         let out = NSImage(size: NSSize(width: maxSide, height: maxSide))
         out.addRepresentation(rep)
         return (out, rep.representation(using: .png, properties: [:]))

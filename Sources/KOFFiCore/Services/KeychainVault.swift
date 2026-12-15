@@ -7,6 +7,7 @@ public final class KeychainVault: @unchecked Sendable {
 
     private let lock = NSLock()
     private var activeAccountId: UUID?
+    private var didUseLegacyKeychainSlot: Bool = false
     private var isSlotBusy: Bool = false
     private var slotWaiters: [CheckedContinuation<Void, Never>] = []
     private var cachedVaultKey: SymmetricKey?
@@ -18,7 +19,9 @@ public final class KeychainVault: @unchecked Sendable {
     private let sessionsRootDir: URL
 
     private init() {
-        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        let fm = FileManager.default
+        let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let dir = base.appendingPathComponent("KOFFi/Vault", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
@@ -323,19 +326,23 @@ public final class KeychainVault: @unchecked Sendable {
         return migrateFromLegacyKeychainIfPresent(accountId: accountId) != nil
     }
 
-    public func clearActiveIpatoolSlotSync() {
+    public func clearActiveIpatoolSlotSync(forceKeychainCleanup: Bool = false) {
         cleanupAllIsolatedSessionsSync()
-        for svc in fallbackServices {
-            deleteAllKeychainItems(service: svc)
+        let shouldTouchKeychain = lock.withLock { forceKeychainCleanup || didUseLegacyKeychainSlot || activeAccountId != nil }
+        if shouldTouchKeychain {
+            for svc in fallbackServices {
+                deleteAllKeychainItems(service: svc)
+            }
         }
         lock.withLock {
             activeAccountId = nil
+            didUseLegacyKeychainSlot = false
         }
     }
 
-    func clearActiveIpatoolSlot() async {
+    func clearActiveIpatoolSlot(forceKeychainCleanup: Bool = false) async {
         await Task.detached(priority: .userInitiated) { [weak self] in
-            self?.clearActiveIpatoolSlotSync()
+            self?.clearActiveIpatoolSlotSync(forceKeychainCleanup: forceKeychainCleanup)
         }.value
     }
 
@@ -344,7 +351,7 @@ public final class KeychainVault: @unchecked Sendable {
         let shouldClean = lock.withLock { !isSlotBusy && slotWaiters.isEmpty }
         guard shouldClean else { return }
         await withExclusiveSlot {
-            await clearActiveIpatoolSlot()
+            await clearActiveIpatoolSlot(forceKeychainCleanup: true)
         }
     }
 
@@ -393,6 +400,7 @@ public final class KeychainVault: @unchecked Sendable {
     func prepareSlotForLogin(email: String) async {
         await Task.detached(priority: .userInitiated) { [weak self] in
             guard let self else { return }
+            self.lock.withLock { self.didUseLegacyKeychainSlot = true }
             for svc in self.fallbackServices {
                 self.deleteAllKeychainItems(service: svc)
             }
@@ -505,6 +513,7 @@ public final class KeychainVault: @unchecked Sendable {
             }
 
             self.lock.withLock {
+                self.didUseLegacyKeychainSlot = true
                 self.activeAccountId = profile.id
             }
         }.value

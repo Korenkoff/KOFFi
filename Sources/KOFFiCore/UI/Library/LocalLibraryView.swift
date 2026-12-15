@@ -156,7 +156,7 @@ struct LocalLibraryView: View {
                 }
 
                 if !state.localIPAs.isEmpty {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 12) {
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .font(.caption)
@@ -174,16 +174,14 @@ struct LocalLibraryView: View {
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 7)
+                        .frame(maxWidth: .infinity)
                         .koffiGlassCapsule(interactive: true)
 
-                        Picker("Сортировка", selection: $sortOption) {
-                            ForEach(LibrarySortOption.allCases) { opt in
-                                Text(opt.rawValue).tag(opt)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 240)
+                        GlassSegmentedControl(
+                            options: LibrarySortOption.allCases,
+                            selection: $sortOption,
+                            title: \.rawValue
+                        )
                     }
                 }
 

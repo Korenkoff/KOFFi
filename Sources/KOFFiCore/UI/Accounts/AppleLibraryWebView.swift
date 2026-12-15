@@ -56,13 +56,11 @@ struct AppleLibraryWebSheet: View {
 
                 Spacer(minLength: 8)
 
-                Picker("Раздел", selection: $sourceMode) {
-                    Text("Покупки").tag(0)
-                    Text("Счета").tag(1)
-                }
-                .labelsHidden()
-                .pickerStyle(.segmented)
-                .frame(width: 180)
+                GlassSegmentedControl(
+                    options: [0, 1],
+                    selection: $sourceMode,
+                    title: { $0 == 0 ? "Покупки" : "Счета" }
+                )
 
                 if capturedCount > 0 {
                     HStack(spacing: 5) {

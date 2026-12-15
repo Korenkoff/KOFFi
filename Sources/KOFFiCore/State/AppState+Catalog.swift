@@ -89,7 +89,8 @@ extension AppState {
             case .inAppStore:
                 if !app.hasAvailableEdition { return false }
             case .ownedInLibrary:
-                if !isAppOwnedInLibrary(app, accountId: accountId) { return false }
+                let effectiveAccId = app.preferredAccountId ?? accountId
+                if !isAppOwnedInLibrary(app, accountId: effectiveAccId) { return false }
             }
             if q.isEmpty { return true }
             if let blob = catalogSearchIndex[app.id] {

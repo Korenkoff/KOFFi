@@ -308,6 +308,55 @@ final class KOFFiCoreTests: XCTestCase {
         XCTAssertEqual(extractDroppedFileURL(from: u.absoluteString as NSString), u)
     }
 
+    func testApplyAvailabilityMetaRefreshesStaleVersionAndSize() {
+        var apps = [
+            CatalogApp(
+                id: "sber",
+                name: "Сбер",
+                category: "Банки",
+                editions: [
+                    AppEdition(
+                        id: "ed_1",
+                        title: "Клон",
+                        appId: "6756011002",
+                        bundleId: "ru.old.bundle",
+                        version: "1.0.0",
+                        isAvailableInStore: false,
+                        fileSizeBytes: 100_000,
+                        minOS: "14.0"
+                    )
+                ]
+            )
+        ]
+        let freshMeta: [String: AvailabilityMeta] = [
+            "6756011002": AvailabilityMeta(
+                isAvailable: true,
+                iconUrl: "https://example.com/icon.png",
+                version: "2.5.0",
+                bundleId: "ru.new.bundle",
+                fileSizeBytes: 250_000_000,
+                minOS: "15.0"
+            )
+        ]
+        CatalogParser.applyAvailabilityMeta(freshMeta, to: &apps)
+        let ed = apps[0].editions[0]
+        XCTAssertTrue(ed.isAvailableInStore)
+        XCTAssertEqual(ed.version, "2.5.0")
+        XCTAssertEqual(ed.bundleId, "ru.new.bundle")
+        XCTAssertEqual(ed.fileSizeBytes, 250_000_000)
+        XCTAssertEqual(ed.minOS, "15.0")
+        XCTAssertEqual(apps[0].iconUrl, "https://example.com/icon.png")
+    }
+
+    func testPendingResignRequestHasUniqueIdsAndSortShortTitles() {
+        let a = PendingResignRequest(ipaPath: "/tmp/a.ipa", accountEmail: "a@b.com", isPaidDev: false)
+        let b = PendingResignRequest(ipaPath: "/tmp/a.ipa", accountEmail: "a@b.com", isPaidDev: false)
+        XCTAssertNotEqual(a, b)
+        for opt in StoreSortOption.allCases {
+            XCTAssertFalse(opt.shortTitle.isEmpty)
+        }
+    }
+
     // MARK: - KeychainVault FIFO Serialization
 
     func testKeychainVaultExclusiveSlotSerialization() async {

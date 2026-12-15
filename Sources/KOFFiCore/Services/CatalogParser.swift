@@ -126,16 +126,16 @@ public enum CatalogParser {
                 let aid = apps[i].editions[j].appId
                 if !aid.isEmpty, let meta = metaMap[aid] {
                     apps[i].editions[j].isAvailableInStore = meta.isAvailable
-                    if apps[i].editions[j].version.isEmpty && !meta.version.isEmpty {
+                    if !meta.version.isEmpty {
                         apps[i].editions[j].version = meta.version
                     }
-                    if apps[i].editions[j].bundleId.isEmpty && !meta.bundleId.isEmpty {
+                    if !meta.bundleId.isEmpty {
                         apps[i].editions[j].bundleId = meta.bundleId
                     }
-                    if apps[i].editions[j].fileSizeBytes == 0 && meta.fileSizeBytes > 0 {
+                    if meta.fileSizeBytes > 0 {
                         apps[i].editions[j].fileSizeBytes = meta.fileSizeBytes
                     }
-                    if apps[i].editions[j].minOS.isEmpty && !meta.minOS.isEmpty {
+                    if !meta.minOS.isEmpty {
                         apps[i].editions[j].minOS = meta.minOS
                     }
                 } else {

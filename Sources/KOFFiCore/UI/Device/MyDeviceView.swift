@@ -76,8 +76,7 @@ private struct DeviceAppRowView: View {
                         } primaryAction: {
                             onExport(nil, false)
                         }
-                        .fixedSize(horizontal: true, vertical: false)
-                        .koffiGlassButton()
+                        .koffiGlassMenu()
                         .controlSize(.small)
                     } else {
                         Button {
@@ -109,6 +108,7 @@ private struct DeviceAppRowView: View {
                                 Button(target.name) { onExport(target.udid, false) }
                             }
                         }
+                        .koffiGlassMenu()
                         .controlSize(.small)
                     }
                 }
@@ -225,7 +225,7 @@ struct MyDeviceView: View {
                                                         }
                                                     }
                                                 }
-                                                .menuStyle(.borderedButton)
+                                                .koffiGlassMenu()
                                                 .controlSize(.small)
                                             }
 
@@ -282,7 +282,10 @@ struct MyDeviceView: View {
                     }
 
                     HStack(spacing: 10) {
-                        Text("Установленные приложения (\(filteredApps.count))").font(.headline)
+                        Text("Установленные приложения (\(filteredApps.count))")
+                            .font(.headline)
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                         if updatesCount > 0 {
                             Button {
                                 onlyUpdates.toggle()
@@ -290,10 +293,11 @@ struct MyDeviceView: View {
                                 Label("Обновления (\(updatesCount))", systemImage: "arrow.up.circle.fill")
                                     .font(.caption.weight(.semibold))
                             }
+                            .fixedSize(horizontal: true, vertical: false)
                             .koffiGlassButton(prominent: onlyUpdates)
                             .controlSize(.small)
                         }
-                        Spacer()
+                        Spacer(minLength: 8)
                         HStack(spacing: 8) {
                             Image(systemName: "magnifyingglass")
                                 .font(.caption)
@@ -309,10 +313,10 @@ struct MyDeviceView: View {
                                 .buttonStyle(.borderless)
                             }
                         }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 8)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 7)
                         .koffiGlassCapsule(interactive: true)
-                        .frame(width: 270)
+                        .frame(minWidth: 185, maxWidth: 260)
                     }
 
                     if state.isLoadingDeviceInfo && state.deviceApps.isEmpty {
@@ -355,7 +359,9 @@ struct MyDeviceView: View {
                     .koffiGlassPanel(cornerRadius: KoffiRadius.large)
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
         }
         .onAppear {
             if selectedDevice != nil && state.deviceApps.isEmpty && !state.isLoadingDeviceInfo {

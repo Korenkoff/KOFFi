@@ -1,4 +1,5 @@
 import Foundation
+import WebKit
 
 extension AppState {
     public func exportSafeDump(to url: URL) {
@@ -65,6 +66,10 @@ extension AppState {
                 let importedEmails = Set(dump.accounts.map { $0.email.lowercased() })
                 for oldAcc in accounts where !importedEmails.contains(oldAcc.email.lowercased()) {
                     KeychainVault.shared.deleteAccountData(accountId: oldAcc.id)
+                    WKWebsiteDataStore.remove(forIdentifier: oldAcc.id) { _ in }
+                    accountLibraries.removeValue(forKey: oldAcc.id.uuidString)
+                    let prefix = "\(oldAcc.id.uuidString)::"
+                    ownershipCache = ownershipCache.filter { !$0.key.hasPrefix(prefix) }
                 }
 
                 var rebuilt: [AppleAccountProfile] = []
@@ -149,6 +154,8 @@ extension AppState {
             saveAccounts()
             saveCatalog()
             saveSignedRecords()
+            saveAccountLibraries()
+            saveOwnershipCache()
             statusText = "Дамп загружен: +\(addedApps) прил., +\(addedAccounts) акк."
         } catch {
             statusText = "Не удалось прочитать файл дампа"

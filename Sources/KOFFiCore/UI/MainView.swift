@@ -52,28 +52,34 @@ public struct MainView: View {
 
                 Text(state.statusText)
                     .font(.caption.weight(.medium))
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .help(state.statusText)
                 Spacer(minLength: 8)
                 if !state.progressDetail.isEmpty {
                     Text(state.progressDetail)
                         .font(.caption2.monospacedDigit())
                         .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 if let p = state.progressValue {
                     Text("\(Int(p * 100))%")
                         .font(.caption2.weight(.semibold).monospacedDigit())
                         .foregroundStyle(Color.accentColor)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
                 if state.isBusy {
-                    Button {
-                        state.cancelCurrentOperation()
-                    } label: {
-                        Text("Отмена")
-                            .font(.caption2.weight(.semibold))
+                    if state.canCancelCurrentOperation {
+                        Button {
+                            state.cancelCurrentOperation()
+                        } label: {
+                            Text("Отмена")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .koffiGlassButton()
+                        .controlSize(.mini)
+                        .help("Прервать текущую операцию")
                     }
-                    .koffiGlassButton()
-                    .controlSize(.mini)
-                    .help("Прервать текущую операцию")
                 } else {
                     Button {
                         withAnimation(.easeOut(duration: 0.25)) {
@@ -95,7 +101,7 @@ public struct MainView: View {
         }
         .padding(.horizontal, 18)
         .padding(.vertical, state.progressValue == nil ? 10 : 12)
-        .frame(maxWidth: 560)
+        .frame(maxWidth: 640)
     }
 
     public var body: some View {
@@ -332,7 +338,6 @@ public struct MainView: View {
                     .padding(.horizontal, 10)
                     .padding(.bottom, 10)
                 }
-                .clipped()
             }
         } detail: {
             ZStack {

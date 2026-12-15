@@ -6,6 +6,8 @@ struct InstallFileView: View {
     @Binding var incomingPath: String?
 
     @State private var inspected: InspectedIPAInfo?
+    @State private var isInspectingIPA = false
+    @State private var loadGeneration = 0
     @State private var mode: InstallMode = .appStoreRestore
     @State private var isDropTargeted = false
 
@@ -24,9 +26,14 @@ struct InstallFileView: View {
     @FocusState private var focusApplePassword: Bool
 
     private func loadIPA(path: String, forcedMode: InstallMode? = nil) {
+        loadGeneration += 1
+        let myGen = loadGeneration
+        isInspectingIPA = true
         Task {
             let info = await ShellEngine.shared.inspectIPA(path: path, checkDRM: true)
+            guard loadGeneration == myGen else { return }
             inspected = info
+            isInspectingIPA = false
             if let forcedMode {
                 mode = forcedMode
             } else {
@@ -60,21 +67,29 @@ struct InstallFileView: View {
                     if let p = pickFile(extensions: ["ipa"]) { loadIPA(path: p) }
                 } label: {
                     VStack(spacing: 10) {
-                        Image(systemName: inspected == nil ? "arrow.down.doc.fill" : "checkmark.circle.fill")
-                            .font(.system(size: 38))
-                            .foregroundStyle(inspected == nil ? Color.accentColor : KoffiPalette.successText)
-
-                        if let info = inspected {
-                            Text(info.name).font(.title3.bold())
-                            Text(
-                                info.isFairPlayEncrypted
-                                    ? "Оригинальный файл из App Store • Версия \(info.version.isEmpty ? "—" : info.version)"
-                                    : "Расшифрованный файл • Версия \(info.version.isEmpty ? "—" : info.version) • Нужна подпись"
-                            )
-                            .font(.caption).foregroundStyle(.secondary)
+                        if isInspectingIPA {
+                            ProgressView()
+                                .controlSize(.large)
+                                .frame(height: 38)
+                            Text("Анализируем .ipa…").font(.headline)
+                            Text("Читаем Info.plist и проверяем подпись FairPlay").font(.caption).foregroundStyle(.secondary)
                         } else {
-                            Text("Перетащите файл .ipa сюда").font(.headline)
-                            Text("или нажмите, чтобы выбрать на Mac").font(.caption).foregroundStyle(.secondary)
+                            Image(systemName: inspected == nil ? "arrow.down.doc.fill" : "checkmark.circle.fill")
+                                .font(.system(size: 38))
+                                .foregroundStyle(inspected == nil ? Color.accentColor : KoffiPalette.successText)
+
+                            if let info = inspected {
+                                Text(info.name).font(.title3.bold())
+                                Text(
+                                    info.isFairPlayEncrypted
+                                        ? "Оригинальный файл из App Store • Версия \(info.version.isEmpty ? "—" : info.version)"
+                                        : "Расшифрованный файл • Версия \(info.version.isEmpty ? "—" : info.version) • Нужна подпись"
+                                )
+                                .font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                Text("Перетащите файл .ipa сюда").font(.headline)
+                                Text("или нажмите, чтобы выбрать на Mac").font(.caption).foregroundStyle(.secondary)
+                            }
                         }
                     }
                     .frame(maxWidth: .infinity)
@@ -207,7 +222,23 @@ struct InstallFileView: View {
                     let isPaid = (mode == .paidDeveloper)
                     SectionCard(title: isPaid ? "Подпись через аккаунт разработчика" : "Бесплатная подпись на 7 дней", icon: "apple.logo") {
                         VStack(alignment: .leading, spacing: 10) {
-                            if !isPaid {
+                            if state.sideloadCLIPath.isEmpty {
+                                HStack(spacing: 10) {
+                                    Image(systemName: "wrench.and.screwdriver.fill")
+                                        .foregroundStyle(KoffiPalette.warningText)
+                                    Text("Для подписи через Apple ID требуется утилита emload или splice. Укажите её в Настройках → Для продвинутых.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                    Spacer()
+                                    Button("Настройки") {
+                                        state.openProToolsInSettings()
+                                    }
+                                    .koffiGlassButton()
+                                    .controlSize(.small)
+                                }
+                                .padding(10)
+                                .background(Color.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: KoffiRadius.field, style: .continuous))
+                            } else if !isPaid {
                                 Text("Совет: для бесплатной 7-дневной подписи лучше использовать отдельный Apple Account, а не основной с iCloud.")
                                     .font(.caption2)
                                     .foregroundStyle(.secondary)
@@ -232,7 +263,7 @@ struct InstallFileView: View {
                                     )
                                 }
                                 .koffiGlassButton(prominent: true)
-                                .disabled(inspected == nil || appleEmail.isEmpty || applePassword.isEmpty)
+                                .disabled(inspected == nil || appleEmail.isEmpty || applePassword.isEmpty || state.sideloadCLIPath.isEmpty)
                             }
                         }
                     }
@@ -266,6 +297,11 @@ struct InstallFileView: View {
                                     }
                                     .koffiGlassButton(prominent: rec.isExpiringSoon)
                                     .controlSize(.small)
+                                } else {
+                                    Text("Файл перемещён")
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                        .help("Исходный .ipa файл больше не найден по сохранённому пути")
                                 }
 
                                 Button(role: .destructive) {
@@ -282,7 +318,9 @@ struct InstallFileView: View {
                     }
                 }
             }
-            .padding(24)
+            .padding(.horizontal, 20)
+            .padding(.top, 14)
+            .padding(.bottom, 24)
         }
         .onAppear {
             if let path = incomingPath {

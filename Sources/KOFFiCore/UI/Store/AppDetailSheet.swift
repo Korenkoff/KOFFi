@@ -107,8 +107,13 @@ struct AppDetailSheet: View {
                         }
                     }
                     .labelsHidden()
-                    .frame(width: 230)
+                    .pickerStyle(.menu)
+                    .frame(width: 240)
                     .onChange(of: selectedAccountId) { _, newVal in
+                        inspectTask?.cancel()
+                        inspectTask = nil
+                        isLoadingVersions = false
+                        isLoadingVersionMeta = false
                         if let idx = state.catalog.firstIndex(where: { $0.id == app.id }) {
                             state.catalog[idx].preferredAccountId = newVal
                             state.saveCatalog()
@@ -130,6 +135,10 @@ struct AppDetailSheet: View {
                                 let ownState = state.ownershipState(accountId: targetAccount?.id, edition: ed)
 
                                 Button {
+                                    inspectTask?.cancel()
+                                    inspectTask = nil
+                                    isLoadingVersions = false
+                                    isLoadingVersionMeta = false
                                     selectedEditionId = ed.id
                                     versions = []
                                     selectedVersionId = ""
@@ -200,10 +209,10 @@ struct AppDetailSheet: View {
                                 .buttonStyle(.plain)
                             }
                         }
-                        .padding(2)
+                        .padding(4)
                     }
                 }
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 224)
             }
 
             VStack(alignment: .leading, spacing: 8) {

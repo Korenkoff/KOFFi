@@ -49,7 +49,9 @@ extension AppState {
     }
 
     public func refreshDevices(silent: Bool = false) async {
-        guard !pymobiledevice3Path.isEmpty else { return }
+        guard !pymobiledevice3Path.isEmpty, !isRefreshingDevices else { return }
+        isRefreshingDevices = true
+        defer { isRefreshingDevices = false }
         do {
             let res = try await ShellEngine.shared.run(pymobiledevice3Path, args: ["usbmux", "list"], timeout: .seconds(10))
             guard let array = extractJSONArray(from: res.stdout) else {
@@ -61,21 +63,32 @@ extension AppState {
                 }
                 return
             }
-            var found: [ConnectedDevice] = []
+            // Дедупликация по UDID: если iPhone виден и по USB, и по Wi-Fi, оставляем USB.
+            var byUDID: [String: ConnectedDevice] = [:]
+            var order: [String] = []
             for item in array {
                 let udid = (item["UniqueDeviceID"] as? String) ?? (item["Identifier"] as? String) ?? ""
                 guard !udid.isEmpty else { continue }
                 let name = (item["DeviceName"] as? String) ?? (item["ProductType"] as? String) ?? "iPhone"
                 let conn = (item["ConnectionType"] as? String) ?? "USB"
                 let ver = (item["ProductVersion"] as? String) ?? "iOS"
-                found.append(ConnectedDevice(udid: udid, name: name, connectionType: conn, iosVersion: ver))
+                let dev = ConnectedDevice(udid: udid, name: name, connectionType: conn, iosVersion: ver)
+                if let existing = byUDID[udid] {
+                    if existing.connectionType.lowercased() != "usb" && conn.lowercased() == "usb" {
+                        byUDID[udid] = dev
+                    }
+                } else {
+                    byUDID[udid] = dev
+                    order.append(udid)
+                }
             }
+            let found = order.compactMap { byUDID[$0] }
             devices = found
             if selectedDeviceUDID == nil || !found.contains(where: { $0.udid == selectedDeviceUDID }) {
                 selectedDeviceUDID = found.first?.udid
             }
             if let currentUDID = selectedDeviceUDID {
-                if detailsAttemptedForUDID != currentUDID {
+                if detailsAttemptedForUDID != currentUDID || (deviceApps.isEmpty && deviceStorage == nil) {
                     await loadDeviceDetails()
                 }
             } else {
@@ -96,9 +109,9 @@ extension AppState {
             return
         }
         isLoadingDeviceInfo = true
-        detailsAttemptedForUDID = udid
         defer { isLoadingDeviceInfo = false }
 
+        var loadedStorage: DeviceStorageInfo?
         if let diskRes = try? await ShellEngine.shared.run(
             pymobiledevice3Path,
             args: ["lockdown", "info", "--udid", udid, "-d", "com.apple.disk_usage"],
@@ -109,8 +122,12 @@ extension AppState {
             let avail = (dict["TotalDataAvailable"] as? NSNumber)?.int64Value
                 ?? (dict["AmountDataAvailable"] as? NSNumber)?.int64Value ?? 0
             if total > 0 {
-                deviceStorage = DeviceStorageInfo(totalBytes: total, availableBytes: avail)
+                loadedStorage = DeviceStorageInfo(totalBytes: total, availableBytes: avail)
             }
+        }
+        guard selectedDeviceUDID == udid else { return }
+        if let loadedStorage {
+            deviceStorage = loadedStorage
         }
 
         var appsRes = try? await ShellEngine.shared.run(
@@ -125,6 +142,7 @@ extension AppState {
                 timeout: .seconds(25)
             )
         }
+        guard selectedDeviceUDID == udid else { return }
 
         if let out = appsRes?.stdout, let dict = extractJSONObject(from: out) as? [String: Any] {
             var parsed: [DeviceInstalledApp] = []
@@ -161,6 +179,9 @@ extension AppState {
                 ))
             }
             deviceApps = parsed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+        if deviceStorage != nil || !deviceApps.isEmpty {
+            detailsAttemptedForUDID = udid
         }
     }
 
@@ -222,22 +243,31 @@ extension AppState {
         useExactInstalledVersion: Bool
     ) async {
         if !useExactInstalledVersion, let existing = existingLocalIPA(forBundleId: devApp.bundleId) {
-            let ready = TransferReadyApp(
-                name: devApp.name,
-                bundleId: devApp.bundleId,
-                ipaPath: existing.path,
-                sourceDeviceName: sourceName,
-                exportedAt: Date()
-            )
-            transferQueue.removeAll { $0.ipaPath == ready.ipaPath }
-            transferQueue.insert(ready, at: 0)
+            let localIsOutdated: Bool = {
+                if let upd = availableUpdate(for: devApp),
+                   CatalogParser.isNewerVersion(upd.latestVersion, than: existing.version) {
+                    return true
+                }
+                return false
+            }()
+            if !localIsOutdated {
+                let ready = TransferReadyApp(
+                    name: devApp.name,
+                    bundleId: devApp.bundleId,
+                    ipaPath: existing.path,
+                    sourceDeviceName: sourceName,
+                    exportedAt: Date()
+                )
+                transferQueue.removeAll { $0.ipaPath == ready.ipaPath }
+                transferQueue.insert(ready, at: 0)
 
-            if let targetUDID = targetDeviceUDID {
-                await installIPAInternal(path: existing.path, displayName: devApp.name, targetUDID: targetUDID)
-            } else {
-                statusText = "«\(devApp.name)» готов к переносу — подключите другой iPhone"
+                if let targetUDID = targetDeviceUDID {
+                    await installIPAInternal(path: existing.path, displayName: devApp.name, targetUDID: targetUDID)
+                } else {
+                    statusText = "«\(devApp.name)» готов к переносу — подключите другой iPhone"
+                }
+                return
             }
-            return
         }
 
         guard !ipatoolPath.isEmpty else {

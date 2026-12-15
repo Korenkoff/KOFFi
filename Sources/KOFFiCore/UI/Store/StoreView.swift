@@ -91,7 +91,7 @@ private struct StoreCatalogRowView: View {
                 .onTapGesture(perform: onOpenDetail)
 
                 HStack(spacing: 6) {
-                    if isHovering && app.editions.count > 1 {
+                    if app.editions.count > 1 {
                         Button(action: onOpenDetail) {
                             Image(systemName: "clock.arrow.circlepath")
                                 .foregroundStyle(.primary)
@@ -99,7 +99,8 @@ private struct StoreCatalogRowView: View {
                         .help("Выбрать клон и версию")
                         .koffiGlassIconButton()
                         .controlSize(.small)
-                        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+                        .opacity(isHovering ? 1.0 : 0.40)
+                        .animation(.easeOut(duration: 0.14), value: isHovering)
                     }
 
                     Button(action: onAction) {
@@ -186,7 +187,7 @@ struct StoreView: View {
 
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                // Уровень 1: заголовок, фильтры и сортировка
+                // Уровень 1: заголовок, поиск App Store и сортировка
                 HStack(alignment: .center, spacing: 10) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text("Магазин")
@@ -196,8 +197,9 @@ struct StoreView: View {
                             .foregroundStyle(.secondary)
                             .monospacedDigit()
                     }
+                    .fixedSize(horizontal: true, vertical: false)
 
-                    Spacer()
+                    Spacer(minLength: 8)
 
                     if state.isSearchingStore {
                         ProgressView().controlSize(.small)
@@ -210,15 +212,6 @@ struct StoreView: View {
                         .koffiGlassButton(prominent: true)
                         .controlSize(.small)
                     }
-
-                    Picker("Фильтр", selection: $state.storeFilter) {
-                        ForEach(StoreFilterOption.allCases) { opt in
-                            Text(opt.rawValue).tag(opt)
-                        }
-                    }
-                    .labelsHidden()
-                    .pickerStyle(.segmented)
-                    .frame(width: 270)
 
                     Menu {
                         ForEach(StoreSortOption.allCases) { sort in
@@ -233,33 +226,41 @@ struct StoreView: View {
                             }
                         }
                     } label: {
-                        Label(state.storeSort == .defaultOrder ? "Сортировка" : state.storeSort.rawValue, systemImage: "arrow.up.arrow.down")
+                        Label(state.storeSort.shortTitle, systemImage: "arrow.up.arrow.down")
                             .font(.caption.weight(.medium))
                     }
-                    .koffiGlassButton()
+                    .koffiGlassMenu()
                     .controlSize(.small)
                     .help("Порядок сортировки каталога")
                 }
 
-                // Уровень 2: лента категорий
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 4) {
-                        ForEach(state.categories, id: \.self) { cat in
-                            CategoryTabButton(title: cat, isSelected: state.selectedStoreCategory == cat) {
-                                state.selectedStoreCategory = cat
+                // Уровень 2: лента категорий и быстрый фильтр (никогда не сталкиваются и не обрезаются)
+                HStack(alignment: .center, spacing: 12) {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 4) {
+                            ForEach(state.categories, id: \.self) { cat in
+                                CategoryTabButton(title: cat, isSelected: state.selectedStoreCategory == cat) {
+                                    state.selectedStoreCategory = cat
+                                }
                             }
                         }
+                        .padding(.vertical, 2)
+                        .padding(.trailing, 32)
                     }
-                    .padding(.vertical, 2)
-                    .padding(.trailing, 48)
+                    .mask(
+                        HStack(spacing: 0) {
+                            Color.black
+                            LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
+                                .frame(width: 32)
+                        }
+                    )
+
+                    GlassSegmentedControl(
+                        options: StoreFilterOption.allCases,
+                        selection: $state.storeFilter,
+                        title: \.rawValue
+                    )
                 }
-                .mask(
-                    HStack(spacing: 0) {
-                        Color.black
-                        LinearGradient(colors: [.black, .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: 48)
-                    }
-                )
 
                 if !state.missingRequiredTools.isEmpty {
                     HStack(spacing: 14) {
@@ -344,9 +345,13 @@ struct StoreView: View {
 
                 if displayedCatalog.isEmpty {
                     ContentUnavailableView {
-                        Label("Ничего не найдено", systemImage: "magnifyingglass")
+                        Label("Ничего не найдено", systemImage: state.storeFilter == .ownedInLibrary ? "books.vertical" : "magnifyingglass")
                     } description: {
-                        Text("Попробуйте изменить фильтр или нажмите «Искать в App Store» выше.")
+                        if state.storeFilter == .ownedInLibrary {
+                            Text("В покупках активного аккаунта нет совпадений. Синхронизируйте библиотеку в разделе «Аккаунты» или переключите фильтр на «Все».")
+                        } else {
+                            Text("Попробуйте изменить фильтр или нажмите «Искать в App Store» выше.")
+                        }
                     } actions: {
                         if state.selectedStoreCategory != "Все" || !trimmedQuery.isEmpty || state.storeFilter != .all {
                             Button("Сбросить фильтры") {
