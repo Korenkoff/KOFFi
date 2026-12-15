@@ -1,0 +1,12 @@
+.DS_Store
+.build/
+.swiftpm/
+KOFFi.app/
+dist/
+*.ipa
+*.p12
+*.mobileprovision
+KOFFi-dump-*.json
+*.dmg
+*.zip
+.patch_backups/
