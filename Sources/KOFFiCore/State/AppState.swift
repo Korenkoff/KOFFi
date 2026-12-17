@@ -13,7 +13,7 @@ public enum LoginOutcome: Sendable {
 @Observable
 public final class AppState {
     public static var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.25"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.26"
     }
 
     @ObservationIgnored private static let logTimeFormatter: DateFormatter = {
@@ -31,33 +31,68 @@ public final class AppState {
     // Аккаунты и каталог
     public var accounts: [AppleAccountProfile] = []
     public var activeAccountId: UUID? {
-        didSet { if oldValue != activeAccountId { saveSettings() } }
+        didSet {
+            if oldValue != activeAccountId {
+                saveSettings()
+                if !isInitializing { rebuildDisplayedCatalog() }
+            }
+        }
     }
     public var catalog: [CatalogApp] = [] {
-        didSet { rebuildCategories() }
+        didSet {
+            if !isInitializing {
+                rebuildCategories()
+                rebuildDisplayedCatalog()
+            }
+        }
     }
     public var categories: [String] = ["Все"]
+    public internal(set) var displayedCatalog: [CatalogApp] = []
     public var devices: [ConnectedDevice] = []
     public var selectedDeviceUDID: String?
     public var signedRecords: [SignedAppRecord] = []
 
     // Библиотеки аккаунтов и кэш проверки наличия
     public var accountLibraries: [String: [AccountLibraryItem]] = [:] {
-        didSet { rebuildAccountLibraryIndices() }
+        didSet {
+            rebuildAccountLibraryIndices()
+            if !isInitializing && storeFilter == .ownedInLibrary {
+                rebuildDisplayedCatalog()
+            }
+        }
     }
-    public var ownershipCache: [String: Bool] = [:]
+    public var ownershipCache: [String: Bool] = [:] {
+        didSet {
+            if !isInitializing && storeFilter == .ownedInLibrary {
+                rebuildDisplayedCatalog()
+            }
+        }
+    }
     public var checkingOwnershipKeys: Set<String> = []
     public var accountLibraryError: String = ""
 
     // Локальная библиотека .ipa и перенос
-    public var localIPAs: [LocalIPAFile] = []
+    public var localIPAs: [LocalIPAFile] = [] {
+        didSet {
+            localBundleIds = Set(localIPAs.compactMap {
+                let b = $0.bundleId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                return b.isEmpty ? nil : b
+            })
+            oldDuplicateLocalIPACount = oldDuplicateLocalIPAs().count
+        }
+    }
+    public private(set) var localBundleIds: Set<String> = []
+    public private(set) var oldDuplicateLocalIPACount: Int = 0
     public var isScanningLibrary: Bool = false
     public var transferQueue: [TransferReadyApp] = []
     public var downloadsDir: URL
 
     // Устройство
     public var deviceStorage: DeviceStorageInfo?
-    public var deviceApps: [DeviceInstalledApp] = []
+    public var deviceApps: [DeviceInstalledApp] = [] {
+        didSet { rebuildDeviceUpdatesIndex() }
+    }
+    public internal(set) var deviceUpdatesByBundleId: [String: DeviceAppUpdateInfo] = [:]
     public var isLoadingDeviceInfo: Bool = false
 
     // Поиск и фильтры Магазина
@@ -65,10 +100,34 @@ public final class AppState {
     public var isSearchingStore: Bool = false
     public var isSyncingCatalog: Bool = false
     public var lastCatalogSync: Date? = nil
-    public var storeSearchQuery: String = ""
-    public var selectedStoreCategory: String = "Все"
-    public var storeFilter: StoreFilterOption = .all
-    public var storeSort: StoreSortOption = .defaultOrder
+    public var storeSearchQuery: String = "" {
+        didSet {
+            if oldValue != storeSearchQuery && !isInitializing {
+                rebuildDisplayedCatalog()
+            }
+        }
+    }
+    public var selectedStoreCategory: String = "Все" {
+        didSet {
+            if oldValue != selectedStoreCategory && !isInitializing {
+                rebuildDisplayedCatalog()
+            }
+        }
+    }
+    public var storeFilter: StoreFilterOption = .all {
+        didSet {
+            if oldValue != storeFilter && !isInitializing {
+                rebuildDisplayedCatalog()
+            }
+        }
+    }
+    public var storeSort: StoreSortOption = .defaultOrder {
+        didSet {
+            if oldValue != storeSort && !isInitializing {
+                rebuildDisplayedCatalog()
+            }
+        }
+    }
 
     // Инструменты
     public var ipatoolPath: String = "" {
@@ -206,14 +265,22 @@ public final class AppState {
         rebuildCategories()
         rebuildAvailabilityIndices()
         rebuildAccountLibraryIndices()
+        rebuildDisplayedCatalog()
         isInitializing = false
         startDeviceMonitor()
         NotificationHelper.shared.syncExpiringSignatureNotifications(records: signedRecords)
 
+        let shouldAutoSyncCatalog: Bool = {
+            guard let last = lastCatalogSync else { return true }
+            return Date().timeIntervalSince(last) >= 6 * 3600
+        }()
+
         Task {
             await KeychainVault.shared.clearOrphanedSlotOnStartup()
             await scanLocalLibrary()
-            await syncAllCatalogs(silent: true)
+            if shouldAutoSyncCatalog {
+                await syncAllCatalogs(silent: true)
+            }
         }
     }
 
@@ -252,13 +319,33 @@ public final class AppState {
         if logs.count > 250 { logs.removeFirst(logs.count - 250) }
     }
 
+    @ObservationIgnored private static let sanitizeRegexes: [(regex: NSRegularExpression, template: String)] = {
+        let specs: [(String, NSRegularExpression.Options, String)] = [
+            (#"(--password\s+)(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
+            (#"(-p\s+)(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
+            (#"(--auth-code\s+|--code\s+)(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
+            (#"(passwordToken["']?\s*[:=]\s*["']?)([^"'\s,}]+)"#, [], "$1***"),
+            (#"(Authorization\s*:\s*Bearer\s+)(\S+)"#, [.caseInsensitive], "$1***")
+        ]
+        return specs.compactMap { pattern, opts, tpl in
+            guard let rx = try? NSRegularExpression(pattern: pattern, options: opts) else { return nil }
+            return (rx, tpl)
+        }
+    }()
+
     public static func sanitizeLogLine(_ raw: String) -> String {
-        raw
-            .replacingOccurrences(of: #"(--password\s+)(?:"[^"]*"|'[^']*'|\S+)"#, with: "$1***", options: .regularExpression)
-            .replacingOccurrences(of: #"(-p\s+)(?:"[^"]*"|'[^']*'|\S+)"#, with: "$1***", options: .regularExpression)
-            .replacingOccurrences(of: #"(--auth-code\s+|--code\s+)(?:"[^"]*"|'[^']*'|\S+)"#, with: "$1***", options: .regularExpression)
-            .replacingOccurrences(of: #"(passwordToken["']?\s*[:=]\s*["']?)([^"'\s,}]+)"#, with: "$1***", options: .regularExpression)
-            .replacingOccurrences(of: #"(Authorization\s*:\s*Bearer\s+)(\S+)"#, with: "$1***", options: [.regularExpression, .caseInsensitive])
+        // Быстрая проверка: если нет типичных маркеров секретов, пропускаем regex целиком
+        guard raw.contains("--password") || raw.contains("-p ") || raw.contains("--auth-code")
+            || raw.contains("--code") || raw.contains("passwordToken")
+            || raw.localizedCaseInsensitiveContains("authorization") else {
+            return raw
+        }
+        var out = raw
+        for (rx, tpl) in sanitizeRegexes {
+            let range = NSRange(out.startIndex..<out.endIndex, in: out)
+            out = rx.stringByReplacingMatches(in: out, range: range, withTemplate: tpl)
+        }
+        return out
     }
 
     public func detectTools(forceReset: Bool = false) {
@@ -428,10 +515,10 @@ public final class AppState {
         }
     }
 
-    internal func writeJSONAsync<T: Encodable>(_ value: T, filename: String) {
-        guard let data = try? JSONEncoder().encode(value) else { return }
+    internal func writeJSONAsync<T: Encodable & Sendable>(_ value: T, filename: String) {
         let target = supportDir.appendingPathComponent(filename)
         ioQueue.async {
+            guard let data = try? JSONEncoder().encode(value) else { return }
             try? data.write(to: target, options: .atomic)
         }
     }

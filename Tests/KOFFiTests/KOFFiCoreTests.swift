@@ -357,6 +357,54 @@ final class KOFFiCoreTests: XCTestCase {
         }
     }
 
+    func testFastFileSizeFormatting() {
+        XCTAssertEqual(KoffiFormat.fileSize(0), "")
+        XCTAssertEqual(KoffiFormat.fileSize(512), "512 Б")
+        XCTAssertEqual(KoffiFormat.fileSize(42_000), "42 КБ")
+        XCTAssertEqual(KoffiFormat.fileSize(15_400_000), "15,4 МБ")
+        XCTAssertEqual(KoffiFormat.fileSize(193_835_008), "194 МБ")
+        XCTAssertEqual(KoffiFormat.fileSize(1_250_000_000), "1,25 ГБ")
+    }
+
+    func testFatMachOFairPlayDetectionBeyondOneMegabyte() throws {
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("koffi_fat_macho_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // Собираем универсальный (Fat) Mach-O, где зашифрованный arm64-слайс лежит на смещении 2 МБ (> 1 МБ)
+        let sliceOffset: UInt32 = 2 * 1024 * 1024
+        var fileData = Data(count: Int(sliceOffset) + 128)
+
+        func writeBE32(_ val: UInt32, at off: Int) {
+            fileData[off] = UInt8((val >> 24) & 0xFF)
+            fileData[off + 1] = UInt8((val >> 16) & 0xFF)
+            fileData[off + 2] = UInt8((val >> 8) & 0xFF)
+            fileData[off + 3] = UInt8(val & 0xFF)
+        }
+        func writeLE32(_ val: UInt32, at off: Int) {
+            fileData[off] = UInt8(val & 0xFF)
+            fileData[off + 1] = UInt8((val >> 8) & 0xFF)
+            fileData[off + 2] = UInt8((val >> 16) & 0xFF)
+            fileData[off + 3] = UInt8((val >> 24) & 0xFF)
+        }
+
+        // FAT_CIGAM (0xCAFEBABE в big-endian) + 1 слайс на смещении 2 МБ
+        writeBE32(0xCAFEBABE, at: 0)
+        writeBE32(1, at: 4)
+        writeBE32(sliceOffset, at: 8 + 8)
+
+        // MH_MAGIC_64 (0xFEEDFACF), ncmds = 1, LC_ENCRYPTION_INFO_64 (0x2C), cmdsize = 24, cryptid = 1
+        let base = Int(sliceOffset)
+        writeLE32(0xFEEDFACF, at: base)
+        writeLE32(1, at: base + 16)
+        writeLE32(0x2C, at: base + 32)
+        writeLE32(24, at: base + 36)
+        writeLE32(1, at: base + 48)
+
+        try fileData.write(to: tmp)
+        XCTAssertTrue(ShellEngine.isMachOFairPlayEncrypted(atPath: tmp.path))
+    }
+
     // MARK: - KeychainVault FIFO Serialization
 
     func testKeychainVaultExclusiveSlotSerialization() async {

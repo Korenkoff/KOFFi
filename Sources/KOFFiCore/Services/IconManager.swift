@@ -1,5 +1,7 @@
 import Foundation
 import AppKit
+import CoreGraphics
+import ImageIO
 import CryptoKit
 import Observation
 
@@ -11,6 +13,73 @@ public final class IconSlot {
     public var image: NSImage?
 }
 
+/// Потокобезопасный индекс файлов дискового кэша IconCacheV2:
+/// один раз читает каталог при старте (~1 мс) и полностью убирает лишние stat()/open() на промахах при скролле.
+private actor DiskCacheIndex {
+    private let cacheDir: URL
+    private var filenames: Set<String>?
+
+    init(cacheDir: URL) {
+        self.cacheDir = cacheDir
+    }
+
+    private func ensureLoaded() -> Set<String> {
+        if let filenames { return filenames }
+        let entries = (try? FileManager.default.contentsOfDirectory(atPath: cacheDir.path)) ?? []
+        let set = Set(entries)
+        self.filenames = set
+        return set
+    }
+
+    func warmUp() {
+        _ = ensureLoaded()
+    }
+
+    func contains(_ filename: String) -> Bool {
+        ensureLoaded().contains(filename)
+    }
+
+    func insert(_ filename: String) {
+        var set = ensureLoaded()
+        set.insert(filename)
+        filenames = set
+    }
+
+    func reset() {
+        filenames = []
+    }
+}
+
+/// Ограничитель параллельных фоновых декодирований PNG (макс. 4 одновременно),
+/// чтобы резкий скролл по 300 элементам не создавал лавину потоков.
+private actor DecodeLimiter {
+    private let limit: Int
+    private var active = 0
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+
+    init(limit: Int = 4) {
+        self.limit = limit
+    }
+
+    func withPermit<T: Sendable>(_ work: @Sendable () async -> T) async -> T {
+        if active < limit {
+            active += 1
+        } else {
+            await withCheckedContinuation { cont in
+                waiters.append(cont)
+            }
+        }
+        let result = await work()
+        if !waiters.isEmpty {
+            let next = waiters.removeFirst()
+            next.resume()
+        } else {
+            active = max(0, active - 1)
+        }
+        return result
+    }
+}
+
 @MainActor
 @Observable
 public final class IconManager {
@@ -20,15 +89,16 @@ public final class IconManager {
 
     @ObservationIgnored private let memoryCache: NSCache<NSString, NSImage> = {
         let c = NSCache<NSString, NSImage>()
-        c.countLimit = 260
-        c.totalCostLimit = 32 * 1024 * 1024 // 32 МБ
+        c.countLimit = 400
+        c.totalCostLimit = 40 * 1024 * 1024 // ~40 МБ для пре-декодированных 128×128 иконок
         return c
     }()
     @ObservationIgnored private var slots: [String: IconSlot] = [:]
     @ObservationIgnored private var populatedSlotOrder: [String] = []
-    @ObservationIgnored private let maxPopulatedSlots = 260
-    @ObservationIgnored private var inFlight: Set<String> = []
-    @ObservationIgnored private var attemptedKeys: Set<String> = []
+    @ObservationIgnored private let maxPopulatedSlots = 400
+    @ObservationIgnored private var inFlightDisk: Set<String> = []
+    @ObservationIgnored private var inFlightNetwork: Set<String> = []
+    @ObservationIgnored private var attemptedNetworkKeys: Set<String> = []
     @ObservationIgnored private var pendingApps: [String: CatalogApp] = [:]
     @ObservationIgnored private var pendingOrder: [String] = []
     @ObservationIgnored private var isProcessingQueue = false
@@ -45,16 +115,37 @@ public final class IconManager {
     @ObservationIgnored private var isProcessingIdentifierQueue = false
 
     @ObservationIgnored private let cacheDir: URL
+    @ObservationIgnored private let diskIndex: DiskCacheIndex
+    @ObservationIgnored private let decodeLimiter = DecodeLimiter(limit: 4)
+
+    @ObservationIgnored private nonisolated static let iconSession: URLSession = {
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.urlCache = nil
+        cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+        cfg.timeoutIntervalForRequest = 8
+        cfg.timeoutIntervalForResource = 15
+        cfg.httpMaximumConnectionsPerHost = 6
+        cfg.httpAdditionalHeaders = [
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+        ]
+        return URLSession(configuration: cfg)
+    }()
 
     private init() {
         let fm = FileManager.default
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
         let dir = base.appendingPathComponent("KOFFi/IconCacheV2", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true)
         self.cacheDir = dir
+        let idx = DiskCacheIndex(cacheDir: dir)
+        self.diskIndex = idx
+        Task.detached(priority: .utility) {
+            await idx.warmUp()
+        }
     }
 
+    /// Строго O(1) чтение слота без каких-либо аллокаций/фильтров внутри SwiftUI View.body.
     public func slot(for key: String) -> IconSlot {
         if let existing = slots[key] {
             if existing.image == nil, let cached = memoryCache.object(forKey: key as NSString) {
@@ -67,25 +158,20 @@ public final class IconManager {
             s.image = cached
         }
         slots[key] = s
-        if slots.count > 900 {
-            // Мягкая подрезка пустых/вытесненных слотов
-            slots = slots.filter { $0.value.image != nil || inFlight.contains($0.key) }
-        }
         return s
     }
 
-    private nonisolated static func fileURL(in cacheDir: URL, for key: String) -> URL {
+    private nonisolated static func hashedFilename(for key: String) -> String {
         let digest = SHA256.hash(data: Data(key.utf8))
-        let hex = digest.map { String(format: "%02x", $0) }.joined()
-        return cacheDir.appendingPathComponent("\(hex).png")
+        return digest.map { String(format: "%02x", $0) }.joined() + ".png"
     }
 
-    private func fileURL(for key: String) -> URL {
-        Self.fileURL(in: cacheDir, for: key)
+    private nonisolated static func fileURL(in cacheDir: URL, for key: String) -> URL {
+        cacheDir.appendingPathComponent(hashedFilename(for: key))
     }
 
     public func resetFailedLookups() {
-        attemptedKeys.removeAll()
+        attemptedNetworkKeys.removeAll()
         cacheGeneration += 1
     }
 
@@ -96,107 +182,169 @@ public final class IconManager {
         pendingIdentifierOrder.removeAll()
         memoryCache.removeAllObjects()
         for slot in slots.values { slot.image = nil }
-        slots.removeAll()
         populatedSlotOrder.removeAll()
-        attemptedKeys.removeAll()
-        inFlight.removeAll()
+        attemptedNetworkKeys.removeAll()
+        inFlightDisk.removeAll()
+        inFlightNetwork.removeAll()
         cacheGeneration += 1
+
         let dir = cacheDir
-        DispatchQueue.global(qos: .utility).async {
+        let idx = diskIndex
+        Task.detached(priority: .utility) {
             try? FileManager.default.removeItem(at: dir)
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            await idx.reset()
         }
     }
 
-    public func loadIfNeeded(for app: CatalogApp) {
-        if let cached = memoryCache.object(forKey: app.id as NSString) {
-            publishInMemory(cached, for: app.id, generation: cacheGeneration)
+    /// Отменяемая загрузка иконки для строки каталога (вызывается из SwiftUI `.task`).
+    /// - RAM-хит: синхронно 0 мс.
+    /// - Диск-хит: мгновенное пре-декодирование в BGRA вне главного потока (макс. 4 параллельно).
+    /// - Промах: ждёт 85 мс — если пользователь проскроллил мимо, задача отменяется без сетевых запросов.
+    public func prepareIcon(for app: CatalogApp) async {
+        let key = app.id
+        if let cached = memoryCache.object(forKey: key as NSString) {
+            if slots[key]?.image == nil {
+                publishInMemory(cached, for: key, generation: cacheGeneration)
+            }
             return
         }
-        if inFlight.contains(app.id) || attemptedKeys.contains(app.id) || pendingApps[app.id] != nil {
+        if inFlightDisk.contains(key) || inFlightNetwork.contains(key) {
             return
         }
 
-        let dir = cacheDir
-        let key = app.id
         let gen = cacheGeneration
-        inFlight.insert(key)
-        Task { [weak self] in
-            let diskImg = await Self.loadDiskImageOffMain(in: dir, for: key)
-            guard let self, self.cacheGeneration == gen else { return }
-            if let diskImg {
-                self.inFlight.remove(key)
-                self.publishInMemory(diskImg, for: key, generation: gen)
+        let dir = cacheDir
+        let filename = Self.hashedFilename(for: key)
+
+        if await diskIndex.contains(filename) {
+            guard !Task.isCancelled, cacheGeneration == gen else { return }
+            if memoryCache.object(forKey: key as NSString) != nil || inFlightDisk.contains(key) { return }
+            inFlightDisk.insert(key)
+            let url = dir.appendingPathComponent(filename)
+            let decoded = await decodeLimiter.withPermit {
+                await Task.detached(priority: .userInitiated) {
+                    Self.decodePreRenderedBGRA(fromURL: url, maxSide: 128)
+                }.value
+            }
+            inFlightDisk.remove(key)
+            guard cacheGeneration == gen else { return }
+            if let decoded {
+                publishInMemory(decoded, for: key, generation: gen)
                 return
             }
-            self.inFlight.remove(key)
-            self.pendingApps[key] = app
-            self.pendingOrder.append(key)
-            self.ensureQueueRunning()
         }
+
+        guard !attemptedNetworkKeys.contains(key), pendingApps[key] == nil else { return }
+        // Задержка 85 мс отсекает строки, пролетающие мимо при быстром скролле
+        try? await Task.sleep(for: .milliseconds(85))
+        guard !Task.isCancelled, cacheGeneration == gen else { return }
+        guard memoryCache.object(forKey: key as NSString) == nil,
+              !inFlightNetwork.contains(key),
+              !attemptedNetworkKeys.contains(key),
+              pendingApps[key] == nil else { return }
+
+        pendingApps[key] = app
+        pendingOrder.append(key)
+        ensureQueueRunning()
     }
 
-    public func loadIfNeededForLocalIPA(_ file: LocalIPAFile) {
+    public func prepareIconForLocalIPA(_ file: LocalIPAFile) async {
         let key = file.iconCacheKey
         if let cached = memoryCache.object(forKey: key as NSString) {
-            publishInMemory(cached, for: key, generation: cacheGeneration)
-            return
-        }
-        if inFlight.contains(key) || attemptedKeys.contains(key) {
-            return
-        }
-        let dir = cacheDir
-        let ipaPath = file.path
-        let gen = cacheGeneration
-        inFlight.insert(key)
-        Task { [weak self] in
-            guard let self else { return }
-            defer {
-                if self.cacheGeneration == gen {
-                    self.inFlight.remove(key)
-                    self.attemptedKeys.insert(key)
-                }
+            if slots[key]?.image == nil {
+                publishInMemory(cached, for: key, generation: cacheGeneration)
             }
-            if let diskImg = await Self.loadDiskImageOffMain(in: dir, for: key) {
-                self.publishInMemory(diskImg, for: key, generation: gen)
+            return
+        }
+        if inFlightDisk.contains(key) || inFlightNetwork.contains(key) || attemptedNetworkKeys.contains(key) {
+            return
+        }
+
+        let gen = cacheGeneration
+        let dir = cacheDir
+        let filename = Self.hashedFilename(for: key)
+
+        if await diskIndex.contains(filename) {
+            guard !Task.isCancelled, cacheGeneration == gen else { return }
+            inFlightDisk.insert(key)
+            let url = dir.appendingPathComponent(filename)
+            let decoded = await decodeLimiter.withPermit {
+                await Task.detached(priority: .userInitiated) {
+                    Self.decodePreRenderedBGRA(fromURL: url, maxSide: 128)
+                }.value
+            }
+            inFlightDisk.remove(key)
+            guard cacheGeneration == gen else { return }
+            if let decoded {
+                publishInMemory(decoded, for: key, generation: gen)
                 return
             }
-            guard self.cacheGeneration == gen else { return }
-            await self.extractAndCacheIcon(fromIPA: ipaPath, cacheKey: key)
         }
+
+        try? await Task.sleep(for: .milliseconds(60))
+        guard !Task.isCancelled, cacheGeneration == gen else { return }
+        guard !inFlightNetwork.contains(key), !attemptedNetworkKeys.contains(key) else { return }
+        inFlightNetwork.insert(key)
+        defer {
+            if cacheGeneration == gen {
+                inFlightNetwork.remove(key)
+                attemptedNetworkKeys.insert(key)
+            }
+        }
+        await extractAndCacheIcon(fromIPA: file.path, cacheKey: key)
     }
 
-    /// Батчевая подгрузка иконок для «Мой iPhone» и «Библиотека аккаунта» (без сотен параллельных запросов).
-    public func loadIfNeededForIdentifier(cacheKey: String, appId: String, bundleId: String, name: String, iconUrl: String? = nil) {
+    /// Батчевая подгрузка иконок для «Мой iPhone» и «Библиотека аккаунта» с отменой при быстром скролле.
+    public func prepareIconForIdentifier(cacheKey: String, appId: String, bundleId: String, name: String, iconUrl: String? = nil) async {
         if let cached = memoryCache.object(forKey: cacheKey as NSString) {
-            publishInMemory(cached, for: cacheKey, generation: cacheGeneration)
+            if slots[cacheKey]?.image == nil {
+                publishInMemory(cached, for: cacheKey, generation: cacheGeneration)
+            }
             return
         }
-        if inFlight.contains(cacheKey) || attemptedKeys.contains(cacheKey) || pendingIdentifiers[cacheKey] != nil {
+        if inFlightDisk.contains(cacheKey) || inFlightNetwork.contains(cacheKey) {
             return
         }
 
-        let dir = cacheDir
         let gen = cacheGeneration
-        inFlight.insert(cacheKey)
-        Task { [weak self] in
-            let diskImg = await Self.loadDiskImageOffMain(in: dir, for: cacheKey)
-            guard let self, self.cacheGeneration == gen else { return }
-            self.inFlight.remove(cacheKey)
-            if let diskImg {
-                self.publishInMemory(diskImg, for: cacheKey, generation: gen)
+        let dir = cacheDir
+        let filename = Self.hashedFilename(for: cacheKey)
+
+        if await diskIndex.contains(filename) {
+            guard !Task.isCancelled, cacheGeneration == gen else { return }
+            inFlightDisk.insert(cacheKey)
+            let url = dir.appendingPathComponent(filename)
+            let decoded = await decodeLimiter.withPermit {
+                await Task.detached(priority: .userInitiated) {
+                    Self.decodePreRenderedBGRA(fromURL: url, maxSide: 128)
+                }.value
+            }
+            inFlightDisk.remove(cacheKey)
+            guard cacheGeneration == gen else { return }
+            if let decoded {
+                publishInMemory(decoded, for: cacheKey, generation: gen)
                 return
             }
-            self.pendingIdentifiers[cacheKey] = IdentifierRequest(
-                cacheKey: cacheKey,
-                appId: appId,
-                bundleId: bundleId,
-                name: name,
-                iconUrl: iconUrl
-            )
-            self.pendingIdentifierOrder.append(cacheKey)
-            self.ensureIdentifierQueueRunning()
         }
+
+        guard !attemptedNetworkKeys.contains(cacheKey), pendingIdentifiers[cacheKey] == nil else { return }
+        try? await Task.sleep(for: .milliseconds(85))
+        guard !Task.isCancelled, cacheGeneration == gen else { return }
+        guard memoryCache.object(forKey: cacheKey as NSString) == nil,
+              !inFlightNetwork.contains(cacheKey),
+              !attemptedNetworkKeys.contains(cacheKey),
+              pendingIdentifiers[cacheKey] == nil else { return }
+
+        pendingIdentifiers[cacheKey] = IdentifierRequest(
+            cacheKey: cacheKey,
+            appId: appId,
+            bundleId: bundleId,
+            name: name,
+            iconUrl: iconUrl
+        )
+        pendingIdentifierOrder.append(cacheKey)
+        ensureIdentifierQueueRunning()
     }
 
     private func ensureIdentifierQueueRunning() {
@@ -206,7 +354,7 @@ public final class IconManager {
             guard let self else { return }
             defer { self.isProcessingIdentifierQueue = false }
             while !self.pendingIdentifierOrder.isEmpty {
-                try? await Task.sleep(for: .milliseconds(80))
+                try? await Task.sleep(for: .milliseconds(70))
                 if self.pendingIdentifierOrder.isEmpty { break }
                 await self.processNextIdentifierBatch()
             }
@@ -220,7 +368,7 @@ public final class IconManager {
             let key = pendingIdentifierOrder.removeFirst()
             if let req = pendingIdentifiers.removeValue(forKey: key) {
                 batch.append(req)
-                inFlight.insert(key)
+                inFlightNetwork.insert(key)
             }
         }
         guard !batch.isEmpty else { return }
@@ -249,14 +397,16 @@ public final class IconManager {
         }
 
         let dir = cacheDir
+        let idx = diskIndex
         for start in stride(from: 0, to: batch.count, by: 4) {
             let slice = Array(batch[start..<min(start + 4, batch.count)])
             await withTaskGroup(of: (String, NSImage?).self) { group in
                 for req in slice {
                     let direct = directURLs[req.cacheKey] ?? (!req.appId.isEmpty ? artByAppId[req.appId] : nil)
                     group.addTask {
-                        if let url = direct, let img = await Self.downloadImage(from: url) {
-                            let thumb = Self.downscaleAndWriteToDisk(img, cacheDir: dir, key: req.cacheKey, isFavicon: false)
+                        if let url = direct, let data = await Self.fetchBytes(from: url),
+                           let thumb = Self.decodeDownscaleAndWriteToDisk(data: data, cacheDir: dir, key: req.cacheKey, isFavicon: false) {
+                            await idx.insert(Self.hashedFilename(for: req.cacheKey))
                             return (req.cacheKey, thumb)
                         }
                         if !req.bundleId.isEmpty,
@@ -269,8 +419,9 @@ public final class IconManager {
                                    let first = results.first {
                                     let artUrl = (first["artworkUrl512"] as? String)
                                         ?? (first["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "256x256bb")
-                                    if let artUrl, let img = await Self.downloadImage(from: artUrl) {
-                                        let thumb = Self.downscaleAndWriteToDisk(img, cacheDir: dir, key: req.cacheKey, isFavicon: false)
+                                    if let artUrl, let imgData = await Self.fetchBytes(from: artUrl),
+                                       let thumb = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: req.cacheKey, isFavicon: false) {
+                                        await idx.insert(Self.hashedFilename(for: req.cacheKey))
                                         return (req.cacheKey, thumb)
                                     }
                                 }
@@ -281,8 +432,9 @@ public final class IconManager {
                                 "https://favicon.yandex.net/favicon/v2/https://\(domain)?size=120&stub=1",
                                 "https://www.google.com/s2/favicons?domain=\(domain)&sz=128"
                             ] {
-                                if let img = await Self.downloadImage(from: u) {
-                                    let thumb = Self.downscaleAndWriteToDisk(img, cacheDir: dir, key: req.cacheKey, isFavicon: true)
+                                if let imgData = await Self.fetchBytes(from: u),
+                                   let thumb = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: req.cacheKey, isFavicon: true) {
+                                    await idx.insert(Self.hashedFilename(for: req.cacheKey))
                                     return (req.cacheKey, thumb)
                                 }
                             }
@@ -300,8 +452,8 @@ public final class IconManager {
 
         guard self.cacheGeneration == gen else { return }
         for req in batch {
-            inFlight.remove(req.cacheKey)
-            attemptedKeys.insert(req.cacheKey)
+            inFlightNetwork.remove(req.cacheKey)
+            attemptedNetworkKeys.insert(req.cacheKey)
         }
     }
 
@@ -312,7 +464,7 @@ public final class IconManager {
             guard let self else { return }
             defer { self.isProcessingQueue = false }
             while !self.pendingOrder.isEmpty {
-                try? await Task.sleep(for: .milliseconds(100))
+                try? await Task.sleep(for: .milliseconds(90))
                 if self.pendingOrder.isEmpty { break }
                 await self.processNextBatch()
             }
@@ -372,7 +524,7 @@ public final class IconManager {
             let id = pendingOrder.removeFirst()
             if let app = pendingApps.removeValue(forKey: id) {
                 batch.append(app)
-                inFlight.insert(app.id)
+                inFlightNetwork.insert(app.id)
             }
         }
         guard !batch.isEmpty else { return }
@@ -452,6 +604,7 @@ public final class IconManager {
         }
 
         let dir = cacheDir
+        let idx = diskIndex
         var resolvedIds = Set<String>()
         for start in stride(from: 0, to: jobs.count, by: 6) {
             let slice = Array(jobs[start..<min(start + 6, jobs.count)])
@@ -459,8 +612,9 @@ public final class IconManager {
                 for job in slice {
                     group.addTask {
                         for u in job.urls {
-                            if let img = await Self.downloadImage(from: u) {
-                                let thumb = Self.downscaleAndWriteToDisk(img, cacheDir: dir, key: job.appId, isFavicon: job.isBrandFavicon)
+                            if let data = await Self.fetchBytes(from: u),
+                               let thumb = Self.decodeDownscaleAndWriteToDisk(data: data, cacheDir: dir, key: job.appId, isFavicon: job.isBrandFavicon) {
+                                await idx.insert(Self.hashedFilename(for: job.appId))
                                 return (job.appId, thumb)
                             }
                         }
@@ -478,17 +632,17 @@ public final class IconManager {
 
         guard self.cacheGeneration == gen else { return }
         for app in batch {
-            inFlight.remove(app.id)
+            inFlightNetwork.remove(app.id)
             if resolvedIds.contains(app.id) || lookupSucceeded {
-                attemptedKeys.insert(app.id)
+                attemptedNetworkKeys.insert(app.id)
             }
         }
     }
 
     private func publishInMemory(_ image: NSImage, for key: String, generation: Int? = nil) {
         if let generation, generation != cacheGeneration { return }
-        let cost = Int(image.size.width * image.size.height * 4)
-        memoryCache.setObject(image, forKey: key as NSString, cost: max(1024, cost))
+        let cost = max(1024, Int(image.size.width * image.size.height * 4))
+        memoryCache.setObject(image, forKey: key as NSString, cost: cost)
         slot(for: key).image = image
 
         if let idx = populatedSlotOrder.firstIndex(of: key) {
@@ -496,152 +650,120 @@ public final class IconManager {
         }
         populatedSlotOrder.append(key)
 
-        // Ограничиваем число сильных ссылок на NSImage в слотах (LRU) синхронно с NSCache.
-        // Вытесненные слоты мгновенно подхватят PNG из IconCacheV2 на диске при обратной прокрутке.
+        // Ограничиваем число сильных ссылок на NSImage (LRU), синхронно с NSCache.
         while populatedSlotOrder.count > maxPopulatedSlots {
             let evictedKey = populatedSlotOrder.removeFirst()
             if evictedKey != key {
                 slots[evictedKey]?.image = nil
-                attemptedKeys.remove(evictedKey)
             }
         }
     }
 
-    private nonisolated static func loadDiskImageOffMain(in cacheDir: URL, for key: String) async -> NSImage? {
-        let url = fileURL(in: cacheDir, for: key)
-        return await Task.detached(priority: .utility) {
-            guard let img = NSImage(contentsOf: url), img.isValid, img.size.width >= 16 else { return nil }
-            return img
-        }.value
+    // MARK: - Чистый CoreGraphics/ImageIO пре-рендер (100% вне главного потока, 0 ленивого декодинга)
+
+    private nonisolated static func decodePreRenderedBGRA(fromURL url: URL, maxSide: Int) -> NSImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
+        return decodePreRenderedBGRA(fromSource: source, maxSide: maxSide, compositeWhiteBackground: false)
     }
 
-    private nonisolated static func downscaleAndWriteToDisk(
-        _ image: NSImage,
+    private nonisolated static func decodePreRenderedBGRA(fromData data: Data, maxSide: Int, compositeWhiteBackground: Bool) -> NSImage? {
+        guard data.count > 200,
+              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+        return decodePreRenderedBGRA(fromSource: source, maxSide: maxSide, compositeWhiteBackground: compositeWhiteBackground)
+    }
+
+    private nonisolated static func decodePreRenderedBGRA(
+        fromSource source: CGImageSource,
+        maxSide: Int,
+        compositeWhiteBackground: Bool
+    ) -> NSImage? {
+        let opts: [CFString: Any] = [
+            kCGImageSourceShouldCache: false
+        ]
+        guard let cgSrc = CGImageSourceCreateImageAtIndex(source, 0, opts as CFDictionary),
+              cgSrc.width >= 16, cgSrc.height >= 16 else {
+            return nil
+        }
+
+        let side = maxSide
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGBitmapInfo.byteOrder32Little.rawValue | CGImageAlphaInfo.premultipliedFirst.rawValue
+        guard let ctx = CGContext(
+            data: nil,
+            width: side,
+            height: side,
+            bitsPerComponent: 8,
+            bytesPerRow: side * 4,
+            space: colorSpace,
+            bitmapInfo: bitmapInfo
+        ) else {
+            return nil
+        }
+
+        ctx.interpolationQuality = .high
+        let fullRect = CGRect(x: 0, y: 0, width: side, height: side)
+
+        if compositeWhiteBackground {
+            ctx.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+            ctx.fill(fullRect)
+            let pad = CGFloat(side) * 0.10
+            let maxDraw = CGFloat(side) - pad * 2
+            let scale = min(maxDraw / CGFloat(cgSrc.width), maxDraw / CGFloat(cgSrc.height))
+            let dw = CGFloat(cgSrc.width) * scale
+            let dh = CGFloat(cgSrc.height) * scale
+            let drawRect = CGRect(
+                x: (CGFloat(side) - dw) / 2.0,
+                y: (CGFloat(side) - dh) / 2.0,
+                width: dw,
+                height: dh
+            )
+            ctx.draw(cgSrc, in: drawRect)
+        } else {
+            ctx.draw(cgSrc, in: fullRect)
+        }
+
+        guard let rendered = ctx.makeImage() else { return nil }
+        // 64pt logical size (@2x = 128px Retina) — нулевое масштабирование и мгновенная загрузка текстуры GPU
+        return NSImage(cgImage: rendered, size: NSSize(width: side / 2, height: side / 2))
+    }
+
+    private nonisolated static func writePNG(_ image: NSImage, to dest: URL) {
+        guard let cgImg = image.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return }
+        let mutableData = NSMutableData()
+        guard let dst = CGImageDestinationCreateWithData(mutableData as CFMutableData, "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dst, cgImg, nil)
+        guard CGImageDestinationFinalize(dst) else { return }
+        try? (mutableData as Data).write(to: dest, options: .atomic)
+    }
+
+    private nonisolated static func decodeDownscaleAndWriteToDisk(
+        data: Data,
         cacheDir: URL,
         key: String,
         isFavicon: Bool
-    ) -> NSImage {
-        let processed = isFavicon ? compositeFaviconOnWhite(image) : image
-        let (thumb, png) = downscaledIcon(processed, maxSide: 128)
-        if let png {
-            let dest = fileURL(in: cacheDir, for: key)
-            try? png.write(to: dest, options: .atomic)
+    ) -> NSImage? {
+        guard let rendered = decodePreRenderedBGRA(fromData: data, maxSide: 128, compositeWhiteBackground: isFavicon) else {
+            return nil
         }
-        return thumb
-    }
-
-    private nonisolated static func compositeFaviconOnWhite(_ image: NSImage) -> NSImage {
-        let size = 256
-        guard let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: size,
-            pixelsHigh: size,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        ) else { return image }
-
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSColor.white.setFill()
-        NSRect(x: 0, y: 0, width: size, height: size).fill()
-
-        let pad: CGFloat = 26
-        let maxSide = CGFloat(size) - pad * 2
-        let srcW = max(1, image.size.width)
-        let srcH = max(1, image.size.height)
-        let scale = min(maxSide / srcW, maxSide / srcH)
-        let drawW = srcW * scale
-        let drawH = srcH * scale
-        let drawRect = NSRect(
-            x: (CGFloat(size) - drawW) / 2.0,
-            y: (CGFloat(size) - drawH) / 2.0,
-            width: drawW,
-            height: drawH
-        )
-        image.draw(in: drawRect, from: .zero, operation: .sourceOver, fraction: 1.0)
-
-        let out = NSImage(size: NSSize(width: size, height: size))
-        out.addRepresentation(rep)
-        return out
-    }
-
-    private nonisolated static func downscaledIcon(_ image: NSImage, maxSide: Int = 128) -> (NSImage, Data?) {
-        let rep = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: maxSide,
-            pixelsHigh: maxSide,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )
-        guard let rep else {
-            let png = image.tiffRepresentation.flatMap { NSBitmapImageRep(data: $0)?.representation(using: .png, properties: [:]) }
-            return (image, png)
-        }
-        NSGraphicsContext.saveGraphicsState()
-        defer { NSGraphicsContext.restoreGraphicsState() }
-        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
-        NSGraphicsContext.current?.imageInterpolation = .high
-        image.draw(in: NSRect(x: 0, y: 0, width: maxSide, height: maxSide), from: .zero, operation: .copy, fraction: 1.0)
-        let out = NSImage(size: NSSize(width: maxSide, height: maxSide))
-        out.addRepresentation(rep)
-        return (out, rep.representation(using: .png, properties: [:]))
+        let dest = fileURL(in: cacheDir, for: key)
+        writePNG(rendered, to: dest)
+        return rendered
     }
 
     private nonisolated static func fetchBytes(from urlString: String) async -> Data? {
         guard let url = URL(string: urlString), url.scheme == "https" else { return nil }
-        var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 10)
-        req.setValue("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)", forHTTPHeaderField: "User-Agent")
-
-        var shouldFallbackToCurl = true
-        if let (data, resp) = try? await URLSession.shared.data(for: req),
-           let http = resp as? HTTPURLResponse {
-            if (200...299).contains(http.statusCode), !data.isEmpty {
-                return data
-            }
-            if (400...499).contains(http.statusCode) && http.statusCode != 429 {
-                shouldFallbackToCurl = false
-            }
-        }
-
-        guard shouldFallbackToCurl else { return nil }
-
-        let tmp = FileManager.default.temporaryDirectory
-            .appendingPathComponent("koffi_dl_\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: tmp) }
-
-        if let res = try? await ShellEngine.shared.run(
-            "/usr/bin/curl",
-            args: ["-fsSL", "--connect-timeout", "6", "--max-time", "12", "-A", "Mozilla/5.0", "-o", tmp.path, urlString],
-            timeout: .seconds(15)
-        ), res.exitCode == 0,
-           let data = try? Data(contentsOf: tmp),
-           !data.isEmpty {
-            return data
-        }
-        return nil
-    }
-
-    private nonisolated static func downloadImage(from urlString: String) async -> NSImage? {
-        guard let data = await fetchBytes(from: urlString), data.count > 250 else { return nil }
-        guard let img = NSImage(data: data), img.isValid, img.size.width >= 24, img.size.height >= 24 else {
+        guard let (data, resp) = try? await iconSession.data(from: url),
+              let http = resp as? HTTPURLResponse,
+              (200...299).contains(http.statusCode),
+              !data.isEmpty else {
             return nil
         }
-        return img
+        return data
     }
 
     public func extractAndCacheIcon(fromIPA ipaPath: String, cacheKey: String) async {
         let dir = cacheDir
+        let idx = diskIndex
         let thumb: NSImage? = await Task.detached(priority: .utility) {
             let tmp = FileManager.default.temporaryDirectory
                 .appendingPathComponent("koffi_icon_\(UUID().uuidString)")
@@ -649,6 +771,7 @@ public final class IconManager {
 
             do {
                 try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+                let tmpRoot = tmp.standardizedFileURL.path + "/"
                 let list = try await ShellEngine.shared.run("/usr/bin/unzip", args: ["-Z1", ipaPath], timeout: .seconds(20))
                 let entries = list.stdout.split(separator: "\n").map(String.init)
 
@@ -660,13 +783,16 @@ public final class IconManager {
                        let rawUrl = (plist["softwareIcon57x57URL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !rawUrl.isEmpty {
                         let httpsUrl = rawUrl.replacingOccurrences(of: "http://", with: "https://")
-                        if let img = await Self.downloadImage(from: httpsUrl) {
-                            return Self.downscaleAndWriteToDisk(img, cacheDir: dir, key: cacheKey, isFavicon: false)
+                        if let imgData = await Self.fetchBytes(from: httpsUrl),
+                           let rendered = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: cacheKey, isFavicon: false) {
+                            await idx.insert(Self.hashedFilename(for: cacheKey))
+                            return rendered
                         }
                     }
                 }
 
                 let iconCandidates = entries.filter { entry in
+                    guard !entry.contains("..") else { return false }
                     let lower = entry.lowercased()
                     return lower == "itunesartwork" ||
                         (lower.hasPrefix("payload/") && lower.contains("appicon") && lower.hasSuffix(".png") && entry.split(separator: "/").count == 3)
@@ -679,9 +805,12 @@ public final class IconManager {
                 for candidate in iconCandidates {
                     let escaped = ShellEngine.shared.escapeUnzipPattern(candidate)
                     _ = try? await ShellEngine.shared.run("/usr/bin/unzip", args: ["-qq", "-o", ipaPath, escaped, "-d", tmp.path], timeout: .seconds(20))
-                    let extracted = tmp.appendingPathComponent(candidate)
-                    if let img = NSImage(contentsOf: extracted), img.size.width >= 40 {
-                        return Self.downscaleAndWriteToDisk(img, cacheDir: dir, key: cacheKey, isFavicon: false)
+                    let extracted = tmp.appendingPathComponent(candidate).standardizedFileURL
+                    guard extracted.path.hasPrefix(tmpRoot) else { continue }
+                    if let imgData = try? Data(contentsOf: extracted),
+                       let rendered = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: cacheKey, isFavicon: false) {
+                        await idx.insert(Self.hashedFilename(for: cacheKey))
+                        return rendered
                     }
                 }
             } catch {

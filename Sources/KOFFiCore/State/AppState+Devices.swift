@@ -27,13 +27,13 @@ extension AppState {
         }
     }
 
-    internal func extractJSONObject(from raw: String) -> Any? {
+    internal nonisolated static func extractJSONObject(from raw: String) -> Any? {
         guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}"), start <= end else { return nil }
         guard let data = String(raw[start...end]).data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data)
     }
 
-    internal func extractJSONArray(from raw: String) -> [[String: Any]]? {
+    internal nonisolated static func extractJSONArray(from raw: String) -> [[String: Any]]? {
         guard let start = raw.firstIndex(of: "["), let end = raw.lastIndex(of: "]"), start <= end else { return nil }
         guard let data = String(raw[start...end]).data(using: .utf8) else { return nil }
         return try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
@@ -54,7 +54,7 @@ extension AppState {
         defer { isRefreshingDevices = false }
         do {
             let res = try await ShellEngine.shared.run(pymobiledevice3Path, args: ["usbmux", "list"], timeout: .seconds(10))
-            guard let array = extractJSONArray(from: res.stdout) else {
+            guard let array = Self.extractJSONArray(from: res.stdout) else {
                 if !devices.isEmpty {
                     devices = []
                     deviceStorage = nil
@@ -116,14 +116,16 @@ extension AppState {
             pymobiledevice3Path,
             args: ["lockdown", "info", "--udid", udid, "-d", "com.apple.disk_usage"],
             timeout: .seconds(15)
-        ), let dict = extractJSONObject(from: diskRes.stdout) as? [String: Any] {
-            let total = (dict["TotalDiskCapacity"] as? NSNumber)?.int64Value
-                ?? (dict["TotalDataCapacity"] as? NSNumber)?.int64Value ?? 0
-            let avail = (dict["TotalDataAvailable"] as? NSNumber)?.int64Value
-                ?? (dict["AmountDataAvailable"] as? NSNumber)?.int64Value ?? 0
-            if total > 0 {
-                loadedStorage = DeviceStorageInfo(totalBytes: total, availableBytes: avail)
-            }
+        ) {
+            let stdout = diskRes.stdout
+            loadedStorage = await Task.detached(priority: .userInitiated) {
+                guard let dict = AppState.extractJSONObject(from: stdout) as? [String: Any] else { return nil }
+                let total = (dict["TotalDiskCapacity"] as? NSNumber)?.int64Value
+                    ?? (dict["TotalDataCapacity"] as? NSNumber)?.int64Value ?? 0
+                let avail = (dict["TotalDataAvailable"] as? NSNumber)?.int64Value
+                    ?? (dict["AmountDataAvailable"] as? NSNumber)?.int64Value ?? 0
+                return total > 0 ? DeviceStorageInfo(totalBytes: total, availableBytes: avail) : nil
+            }.value
         }
         guard selectedDeviceUDID == udid else { return }
         if let loadedStorage {
@@ -144,41 +146,65 @@ extension AppState {
         }
         guard selectedDeviceUDID == udid else { return }
 
-        if let out = appsRes?.stdout, let dict = extractJSONObject(from: out) as? [String: Any] {
-            var parsed: [DeviceInstalledApp] = []
-            for (bundleId, val) in dict {
-                guard let info = val as? [String: Any] else { continue }
-                if let appType = info["ApplicationType"] as? String, appType.lowercased() == "system" {
-                    continue
-                }
-                let name = (info["CFBundleDisplayName"] as? String)
-                    ?? (info["CFBundleName"] as? String)
-                    ?? bundleId
-                let ver = (info["CFBundleShortVersionString"] as? String) ?? ""
-
-                var appId = ""
-                var extVerId = ""
-                var appleEmail = ""
-
-                if let meta = info["iTunesMetadata"] as? [String: Any] {
-                    if let n = meta["itemId"] as? NSNumber { appId = String(n.int64Value) }
-                    if let n = meta["softwareVersionExternalIdentifier"] as? NSNumber { extVerId = String(n.int64Value) }
-                    if let e = meta["appleId"] as? String { appleEmail = e }
-                }
-                if appId.isEmpty {
-                    appId = findCatalogAppId(forBundleId: bundleId)
-                }
-
-                parsed.append(DeviceInstalledApp(
-                    name: name,
-                    bundleId: bundleId,
-                    version: ver,
-                    appId: appId,
-                    externalVersionId: extVerId,
-                    appleAccountEmail: appleEmail
-                ))
+        if let out = appsRes?.stdout, !out.isEmpty {
+            // Парсим потенциально многомегабайтный JSON со списком приложений строго вне главного потока
+            var bundleToAppId: [String: String] = [:]
+            bundleToAppId.reserveCapacity(availabilityByBundleId.count + catalog.count)
+            for (k, entry) in availabilityByBundleId {
+                bundleToAppId[k] = entry.appId
             }
-            deviceApps = parsed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            for app in catalog {
+                for ed in app.editions where !ed.bundleId.isEmpty && !ed.appId.isEmpty {
+                    let key = ed.bundleId.lowercased()
+                    if bundleToAppId[key] == nil {
+                        bundleToAppId[key] = ed.appId
+                    }
+                }
+            }
+            let lookupMap = bundleToAppId
+            let parsedApps: [DeviceInstalledApp]? = await Task.detached(priority: .userInitiated) {
+                guard let dict = AppState.extractJSONObject(from: out) as? [String: Any] else { return nil }
+                var parsed: [DeviceInstalledApp] = []
+                parsed.reserveCapacity(dict.count)
+                for (bundleId, val) in dict {
+                    guard let info = val as? [String: Any] else { continue }
+                    if let appType = info["ApplicationType"] as? String, appType.lowercased() == "system" {
+                        continue
+                    }
+                    let name = (info["CFBundleDisplayName"] as? String)
+                        ?? (info["CFBundleName"] as? String)
+                        ?? bundleId
+                    let ver = (info["CFBundleShortVersionString"] as? String) ?? ""
+
+                    var appId = ""
+                    var extVerId = ""
+                    var appleEmail = ""
+
+                    if let meta = info["iTunesMetadata"] as? [String: Any] {
+                        if let n = meta["itemId"] as? NSNumber { appId = String(n.int64Value) }
+                        if let n = meta["softwareVersionExternalIdentifier"] as? NSNumber { extVerId = String(n.int64Value) }
+                        if let e = meta["appleId"] as? String { appleEmail = e }
+                    }
+                    if appId.isEmpty {
+                        appId = lookupMap[bundleId.lowercased()] ?? ""
+                    }
+
+                    parsed.append(DeviceInstalledApp(
+                        name: name,
+                        bundleId: bundleId,
+                        version: ver,
+                        appId: appId,
+                        externalVersionId: extVerId,
+                        appleAccountEmail: appleEmail
+                    ))
+                }
+                return parsed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+            }.value
+
+            guard selectedDeviceUDID == udid else { return }
+            if let parsedApps {
+                deviceApps = parsedApps
+            }
         }
         if deviceStorage != nil || !deviceApps.isEmpty {
             detailsAttemptedForUDID = udid

@@ -44,6 +44,26 @@ extension AppState {
             }
         }
         availabilityByBundleId = byBundle
+        rebuildDeviceUpdatesIndex()
+    }
+
+    internal func rebuildDeviceUpdatesIndex() {
+        guard !deviceApps.isEmpty else {
+            deviceUpdatesByBundleId = [:]
+            return
+        }
+        var map: [String: DeviceAppUpdateInfo] = [:]
+        map.reserveCapacity(deviceApps.count / 4)
+        for app in deviceApps {
+            if let upd = availableUpdate(for: app) {
+                map[app.bundleId.lowercased()] = upd
+            }
+        }
+        deviceUpdatesByBundleId = map
+    }
+
+    internal func rebuildDisplayedCatalog() {
+        displayedCatalog = filteredAndSortedCatalog(accountId: activeAccountId)
     }
 
     internal func loadBundledFile(_ filename: String) -> Data? {
@@ -194,11 +214,13 @@ extension AppState {
 
         let (catalogTxtData, appsListData, availData) = await (catalogTxtTask, appsListTask, availTask)
         let effectiveAvailData = availData ?? loadBundledFile("availability.json")
-        let built = CatalogParser.buildAppsFromSources(
-            catalogTxtData: catalogTxtData,
-            appsListData: appsListData,
-            availData: effectiveAvailData
-        )
+        let built = await Task.detached(priority: .userInitiated) {
+            CatalogParser.buildAppsFromSources(
+                catalogTxtData: catalogTxtData,
+                appsListData: appsListData,
+                availData: effectiveAvailData
+            )
+        }.value
         var loadedApps = built.apps
         if !built.availability.isEmpty {
             availabilityByAppId = built.availability
@@ -243,7 +265,9 @@ extension AppState {
         if !usedOfflineBundle { lastCatalogSync = Date() }
         saveCatalog()
         saveSettings()
-        IconManager.shared.resetFailedLookups()
+        if !silent {
+            IconManager.shared.resetFailedLookups()
+        }
 
         let liveCount = merged.filter(\.hasAvailableEdition).count
         if !silent {

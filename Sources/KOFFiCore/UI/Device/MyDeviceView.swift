@@ -31,15 +31,17 @@ private struct DeviceAppRowView: View {
                             Text("На Mac")
                                 .font(.system(size: 9, weight: .semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .koffiGlassCapsule(tint: Color.green.opacity(0.20))
+                                .koffiRowBadge(tint: .green)
                                 .foregroundStyle(KoffiPalette.successText)
+                                .fixedSize(horizontal: true, vertical: false)
                         }
                         if let upd = updateInfo {
                             Text("↑ v\(upd.latestVersion)")
                                 .font(.system(size: 9, weight: .semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
-                                .koffiGlassCapsule(tint: Color.accentColor.opacity(0.20))
+                                .koffiRowBadge(tint: .accentColor)
                                 .foregroundStyle(Color.accentColor)
+                                .fixedSize(horizontal: true, vertical: false)
                                 .help("В каталоге доступна более новая версия v\(upd.latestVersion)")
                         }
                     }
@@ -72,23 +74,23 @@ private struct DeviceAppRowView: View {
                         } label: {
                             Text("Выгрузить")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
                         } primaryAction: {
                             onExport(nil, false)
                         }
-                        .koffiGlassMenu()
+                        .menuStyle(.button)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                         .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
                     } else {
                         Button {
                             onExport(nil, false)
                         } label: {
                             Text("Выгрузить")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
                         }
                         .fixedSize(horizontal: true, vertical: false)
-                        .koffiGlassButton()
-                        .controlSize(.small)
+                        .koffiRowButton()
                     }
 
                     if otherDevices.count == 1, let target = otherDevices.first {
@@ -97,19 +99,20 @@ private struct DeviceAppRowView: View {
                         } label: {
                             Text("На \(target.name)")
                                 .font(.caption.weight(.semibold))
-                                .foregroundStyle(.primary)
                         }
                         .fixedSize(horizontal: true, vertical: false)
-                        .koffiGlassButton()
-                        .controlSize(.small)
+                        .koffiRowButton()
                     } else if otherDevices.count > 1 {
                         Menu("На другой") {
                             ForEach(otherDevices) { target in
                                 Button(target.name) { onExport(target.udid, false) }
                             }
                         }
-                        .koffiGlassMenu()
+                        .menuStyle(.button)
+                        .buttonStyle(.bordered)
+                        .buttonBorderShape(.capsule)
                         .controlSize(.small)
+                        .fixedSize(horizontal: true, vertical: false)
                     }
                 }
             }
@@ -129,6 +132,8 @@ private struct DeviceAppRowView: View {
 }
 
 struct MyDeviceView: View {
+    private static let gridColumns = [GridItem(.adaptive(minimum: 340), spacing: 14)]
+
     @Environment(AppState.self) var state
     @State private var appFilter = ""
     @State private var onlyUpdates = false
@@ -143,13 +148,14 @@ struct MyDeviceView: View {
     }
 
     private var updatesCount: Int {
-        state.deviceApps.filter { state.availableUpdate(for: $0) != nil }.count
+        state.deviceUpdatesByBundleId.count
     }
 
     private var filteredApps: [DeviceInstalledApp] {
         let q = appFilter.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let updates = state.deviceUpdatesByBundleId
         return state.deviceApps.filter { app in
-            if onlyUpdates && state.availableUpdate(for: app) == nil { return false }
+            if onlyUpdates && updates[app.bundleId.lowercased()] == nil { return false }
             if q.isEmpty { return true }
             return app.name.lowercased().contains(q)
                 || app.bundleId.lowercased().contains(q)
@@ -325,12 +331,15 @@ struct MyDeviceView: View {
                         Text(onlyUpdates ? "Нет приложений с доступными обновлениями в каталоге." : "Список пуст или разблокируйте iPhone и нажмите «Доверять».")
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 14)], spacing: 2) {
+                        let localSet = state.localBundleIds
+                        let updatesMap = state.deviceUpdatesByBundleId
+                        LazyVGrid(columns: Self.gridColumns, spacing: 2) {
                             ForEach(filteredApps) { app in
+                                let key = app.bundleId.lowercased()
                                 DeviceAppRowView(
                                     app: app,
-                                    hasLocal: state.existingLocalIPA(forBundleId: app.bundleId) != nil,
-                                    updateInfo: state.availableUpdate(for: app),
+                                    hasLocal: localSet.contains(key),
+                                    updateInfo: updatesMap[key],
                                     otherDevices: otherDevices,
                                     onExport: { targetUDID, exact in
                                         state.exportDeviceAppAndTransfer(app, targetDeviceUDID: targetUDID, useExactInstalledVersion: exact)

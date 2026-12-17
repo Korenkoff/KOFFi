@@ -126,16 +126,32 @@ public extension View {
         }
     }
 
+    /// Лёгкая подсветка строки при наведении без живого Metal-шейдера .glassEffect()
+    /// (исключает десятки пересчётов backdrop-блюра в секунду при быстрой прокрутке под курсором).
     @ViewBuilder
     func koffiHoverHighlight(cornerRadius: CGFloat = KoffiRadius.rowHover) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        if #available(macOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: shape)
-        } else {
-            shape
-                .fill(Color.primary.opacity(0.06))
-                .overlay(shape.strokeBorder(Color.primary.opacity(0.07), lineWidth: 0.7))
-        }
+        shape
+            .fill(Color.primary.opacity(0.055))
+            .overlay(shape.strokeBorder(Color.primary.opacity(0.065), lineWidth: 0.6))
+    }
+
+    /// Лёгкий бейдж для ячеек списков (App Store, На Mac, ↑ vX.Y):
+    /// визуально в стиле Liquid Glass, но без живого backdrop-захвата внутри LazyVGrid/LazyVStack.
+    func koffiRowBadge(tint: Color) -> some View {
+        self
+            .background(tint.opacity(0.16), in: Capsule())
+            .overlay(Capsule().strokeBorder(tint.opacity(0.28), lineWidth: 0.6))
+    }
+
+    /// Быстрая кнопка-капсула для строк каталога/списков (стиль Mac App Store, 120 FPS скролл).
+    func koffiRowButton(prominent: Bool = false) -> some View {
+        self.buttonStyle(KoffiRowButtonStyle(prominent: prominent))
+    }
+
+    /// Быстрая круглая иконочная кнопка для строк списков (без тяжёлого backdrop-эффекта на каждой ячейке).
+    func koffiRowIconButton(destructive: Bool = false) -> some View {
+        self.buttonStyle(KoffiRowIconButtonStyle(destructive: destructive))
     }
 
     @ViewBuilder
@@ -204,5 +220,85 @@ public extension View {
                 RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
                     .strokeBorder(Color.primary.opacity(0.11), lineWidth: 0.9)
             )
+    }
+}
+
+/// Лёгкий стиль кнопки-капсулы для строк прокручиваемых списков (0 backdrop-слоёв, плавные 120 FPS).
+public struct KoffiRowButtonStyle: ButtonStyle {
+    public var prominent: Bool = false
+
+    public init(prominent: Bool = false) {
+        self.prominent = prominent
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        KoffiRowButtonBody(configuration: configuration, prominent: prominent)
+    }
+
+    private struct KoffiRowButtonBody: View {
+        let configuration: ButtonStyle.Configuration
+        let prominent: Bool
+        @State private var isHovering = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(prominent ? Color.white : Color.primary)
+                .padding(.horizontal, 11)
+                .padding(.vertical, 4.5)
+                .background {
+                    if prominent {
+                        Capsule().fill(Color.accentColor.opacity(configuration.isPressed ? 0.80 : (isHovering ? 0.92 : 1.0)))
+                    } else {
+                        Capsule().fill(Color.primary.opacity(configuration.isPressed ? 0.17 : (isHovering ? 0.13 : 0.08)))
+                    }
+                }
+                .overlay {
+                    if !prominent {
+                        Capsule().strokeBorder(Color.primary.opacity(isHovering ? 0.16 : 0.10), lineWidth: 0.7)
+                    }
+                }
+                .contentShape(Capsule())
+                .scaleEffect(configuration.isPressed ? 0.97 : 1.0)
+                .onHover { isHovering = $0 }
+        }
+    }
+}
+
+/// Лёгкий стиль круглой иконочной кнопки для строк списков (0 backdrop-слоёв).
+public struct KoffiRowIconButtonStyle: ButtonStyle {
+    public var destructive: Bool = false
+
+    public init(destructive: Bool = false) {
+        self.destructive = destructive
+    }
+
+    public func makeBody(configuration: Configuration) -> some View {
+        KoffiRowIconButtonBody(configuration: configuration, destructive: destructive)
+    }
+
+    private struct KoffiRowIconButtonBody: View {
+        let configuration: ButtonStyle.Configuration
+        let destructive: Bool
+        @State private var isHovering = false
+
+        var body: some View {
+            configuration.label
+                .font(.caption.weight(.medium))
+                .foregroundStyle(destructive && isHovering ? KoffiPalette.dangerText : Color.primary)
+                .frame(width: 26, height: 26)
+                .background {
+                    Circle().fill(
+                        destructive && isHovering
+                            ? Color.red.opacity(0.16)
+                            : Color.primary.opacity(configuration.isPressed ? 0.16 : (isHovering ? 0.12 : 0.07))
+                    )
+                }
+                .overlay {
+                    Circle().strokeBorder(Color.primary.opacity(isHovering ? 0.15 : 0.09), lineWidth: 0.7)
+                }
+                .contentShape(Circle())
+                .scaleEffect(configuration.isPressed ? 0.94 : 1.0)
+                .onHover { isHovering = $0 }
+        }
     }
 }

@@ -43,7 +43,8 @@ private struct StoreCatalogRowView: View {
     let onRemove: () -> Void
 
     var body: some View {
-        GlassListRow { isHovering in
+        let sizeText = app.latestEdition?.formattedSize ?? ""
+        GlassListRow(verticalPadding: 9) { isHovering in
             HStack(spacing: 12) {
                 HStack(spacing: 12) {
                     AppIconView(app: app, size: 46)
@@ -65,8 +66,9 @@ private struct StoreCatalogRowView: View {
                                     .font(.caption2.weight(.semibold))
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 1.5)
-                                    .koffiGlassCapsule(tint: Color.green.opacity(0.20))
+                                    .koffiRowBadge(tint: .green)
                                     .foregroundStyle(KoffiPalette.successText)
+                                    .fixedSize(horizontal: true, vertical: false)
                             }
                         }
 
@@ -77,8 +79,8 @@ private struct StoreCatalogRowView: View {
                                 Text("• \(app.editions.count) сб.")
                                     .fixedSize(horizontal: true, vertical: false)
                             }
-                            if let ed = app.latestEdition, !ed.formattedSize.isEmpty {
-                                Text("• \(ed.formattedSize)")
+                            if !sizeText.isEmpty {
+                                Text("• \(sizeText)")
                                     .fixedSize(horizontal: true, vertical: false)
                             }
                         }
@@ -94,25 +96,21 @@ private struct StoreCatalogRowView: View {
                     if app.editions.count > 1 {
                         Button(action: onOpenDetail) {
                             Image(systemName: "clock.arrow.circlepath")
-                                .foregroundStyle(.primary)
                         }
                         .help("Выбрать клон и версию")
-                        .koffiGlassIconButton()
-                        .controlSize(.small)
-                        .opacity(isHovering ? 1.0 : 0.40)
-                        .animation(.easeOut(duration: 0.14), value: isHovering)
+                        .koffiRowIconButton()
+                        .opacity(isHovering ? 1.0 : 0.45)
                     }
 
                     Button(action: onAction) {
                         Text(actionLabel)
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .koffiGlassButton()
-                    .controlSize(.small)
+                    .koffiRowButton()
                 }
             }
+            .frame(height: 48)
         }
         .contextMenu {
             Button(action: onOpenDetail) {
@@ -131,7 +129,7 @@ private struct StoreSearchRowView: View {
     let onAction: () -> Void
 
     var body: some View {
-        GlassListRow { _ in
+        GlassListRow(verticalPadding: 9) { _ in
             HStack(spacing: 12) {
                 AsyncImage(url: item.artworkURL) { img in
                     img.resizable().scaledToFill()
@@ -156,17 +154,18 @@ private struct StoreSearchRowView: View {
                 Button(action: onAction) {
                     Text(actionLabel)
                         .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(.primary)
                 }
                 .fixedSize(horizontal: true, vertical: false)
-                .koffiGlassButton()
-                .controlSize(.small)
+                .koffiRowButton()
             }
+            .frame(height: 48)
         }
     }
 }
 
 struct StoreView: View {
+    private static let gridColumns = [GridItem(.adaptive(minimum: 320), spacing: 14)]
+
     @Environment(AppState.self) var state
     let onRequestLogin: () -> Void
 
@@ -182,7 +181,7 @@ struct StoreView: View {
 
     var body: some View {
         @Bindable var state = state
-        let displayedCatalog = state.filteredAndSortedCatalog(accountId: state.activeAccountId)
+        let displayedCatalog = state.displayedCatalog
         let actionTitle = state.devices.isEmpty ? "Скачать" : "Установить"
 
         ScrollView {
@@ -321,7 +320,7 @@ struct StoreView: View {
                             .font(.headline)
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 12)
-                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 2) {
+                        LazyVGrid(columns: Self.gridColumns, spacing: 2) {
                             ForEach(state.searchResults) { item in
                                 StoreSearchRowView(
                                     item: item,
@@ -368,7 +367,7 @@ struct StoreView: View {
                     .padding(.vertical, 40)
                     .koffiGlassPanel(cornerRadius: KoffiRadius.large)
                 } else {
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 14)], spacing: 2) {
+                    LazyVGrid(columns: Self.gridColumns, spacing: 2) {
                         ForEach(displayedCatalog) { app in
                             let effectiveAccId = app.preferredAccountId ?? state.activeAccountId
                             StoreCatalogRowView(

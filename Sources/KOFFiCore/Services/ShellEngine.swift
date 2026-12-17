@@ -100,6 +100,15 @@ final class ShellEngine: @unchecked Sendable {
             }
         }
 
+        func terminateIfCancelled() {
+            let proc: Process? = lock.withLock {
+                (cancelled || timedOut) ? process : nil
+            }
+            if let proc {
+                terminateWithEscalation(proc)
+            }
+        }
+
         var state: (cancelled: Bool, timedOut: Bool) {
             lock.withLock { (cancelled, timedOut) }
         }
@@ -110,14 +119,19 @@ final class ShellEngine: @unchecked Sendable {
 
         mutating func append(_ chunk: Data, stripANSI: (String) -> String, emit: (String) -> Void) {
             buffer.append(chunk)
-            while let sepIndex = buffer.firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
-                let slice = buffer[buffer.startIndex..<sepIndex]
-                buffer.removeSubrange(buffer.startIndex...sepIndex)
-                if !slice.isEmpty {
+            var cursor = buffer.startIndex
+            while cursor < buffer.endIndex,
+                  let sepIndex = buffer[cursor...].firstIndex(where: { $0 == 0x0A || $0 == 0x0D }) {
+                if sepIndex > cursor {
+                    let slice = buffer[cursor..<sepIndex]
                     let text = stripANSI(String(decoding: slice, as: UTF8.self))
                         .trimmingCharacters(in: .whitespaces)
                     if !text.isEmpty { emit(text) }
                 }
+                cursor = buffer.index(after: sepIndex)
+            }
+            if cursor > buffer.startIndex {
+                buffer.removeSubrange(buffer.startIndex..<cursor)
             }
         }
 
@@ -207,10 +221,9 @@ final class ShellEngine: @unchecked Sendable {
                         return
                     }
 
-                    if control.state.cancelled && process.isRunning {
-                        process.terminate()
-                    }
+                    control.terminateIfCancelled()
 
+                    let maxCaptureBytes = 32 * 1024 * 1024
                     let lock = NSLock()
                     var outData = Data()
                     var errData = Data()
@@ -233,7 +246,10 @@ final class ShellEngine: @unchecked Sendable {
                             let chunk = outHandle.availableData
                             if chunk.isEmpty { break }
                             lock.lock()
-                            outData.append(chunk)
+                            if outData.count < maxCaptureBytes {
+                                let remaining = maxCaptureBytes - outData.count
+                                outData.append(chunk.prefix(remaining))
+                            }
                             lock.unlock()
                             if let onLine {
                                 lineBuffer.append(chunk, stripANSI: self.stripANSI, emit: onLine)
@@ -255,7 +271,10 @@ final class ShellEngine: @unchecked Sendable {
                             let chunk = errHandle.availableData
                             if chunk.isEmpty { break }
                             lock.lock()
-                            errData.append(chunk)
+                            if errData.count < maxCaptureBytes {
+                                let remaining = maxCaptureBytes - errData.count
+                                errData.append(chunk.prefix(remaining))
+                            }
                             lock.unlock()
                             if let onLine {
                                 lineBuffer.append(chunk, stripANSI: self.stripANSI, emit: onLine)
@@ -321,13 +340,20 @@ final class ShellEngine: @unchecked Sendable {
             guard let infoEntry = list.stdout
                 .split(separator: "\n")
                 .map(String.init)
-                .first(where: { $0.hasPrefix("Payload/") && $0.hasSuffix(".app/Info.plist") && $0.split(separator: "/").count == 3 })
+                .first(where: {
+                    $0.hasPrefix("Payload/") && $0.hasSuffix(".app/Info.plist")
+                        && !$0.contains("..") && $0.split(separator: "/").count == 3
+                })
             else {
                 return InspectedIPAInfo(path: path, name: fallbackName, bundleId: "", version: "", minOS: "", fileSizeBytes: fileSize, isFairPlayEncrypted: false)
             }
 
+            let tmpRoot = tmp.standardizedFileURL.path + "/"
             _ = try await run("/usr/bin/unzip", args: ["-qq", "-o", path, escapeUnzipPattern(infoEntry), "-d", tmp.path], timeout: .seconds(20))
-            let plistURL = tmp.appendingPathComponent(infoEntry)
+            let plistURL = tmp.appendingPathComponent(infoEntry).standardizedFileURL
+            guard plistURL.path.hasPrefix(tmpRoot) else {
+                return InspectedIPAInfo(path: path, name: fallbackName, bundleId: "", version: "", minOS: "", fileSizeBytes: fileSize, isFairPlayEncrypted: false)
+            }
             let plistData = try Data(contentsOf: plistURL)
             let plistDict = (try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any]) ?? [:]
 
@@ -340,12 +366,14 @@ final class ShellEngine: @unchecked Sendable {
             var isEncrypted = false
             if checkDRM {
                 let execName = Self.plistString(plistDict, key: "CFBundleExecutable")
-                if !execName.isEmpty {
+                if !execName.isEmpty && !execName.contains("..") && !execName.contains("/") {
                     let appDir = infoEntry.replacingOccurrences(of: "/Info.plist", with: "")
                     let binaryEntry = "\(appDir)/\(execName)"
                     _ = try? await run("/usr/bin/unzip", args: ["-qq", "-o", path, escapeUnzipPattern(binaryEntry), "-d", tmp.path], timeout: .seconds(30))
-                    let binaryPath = tmp.appendingPathComponent(binaryEntry).path
-                    isEncrypted = Self.isMachOFairPlayEncrypted(atPath: binaryPath)
+                    let binaryURL = tmp.appendingPathComponent(binaryEntry).standardizedFileURL
+                    if binaryURL.path.hasPrefix(tmpRoot) {
+                        isEncrypted = Self.isMachOFairPlayEncrypted(atPath: binaryURL.path)
+                    }
                 }
             }
 
@@ -368,56 +396,67 @@ final class ShellEngine: @unchecked Sendable {
         await inspectIPA(path: ipaPath, checkDRM: true).isFairPlayEncrypted
     }
 
-    private static func isMachOFairPlayEncrypted(atPath path: String) -> Bool {
+    internal static func isMachOFairPlayEncrypted(atPath path: String) -> Bool {
         guard let handle = FileHandle(forReadingAtPath: path) else { return false }
         defer { try? handle.close() }
-        let data = handle.readData(ofLength: 1_048_576)
-        guard data.count >= 28 else { return false }
 
-        func readU32(_ offset: Int, bigEndian: Bool = false) -> UInt32? {
-            guard offset >= 0, offset + 4 <= data.count else { return nil }
-            let b0 = UInt32(data[offset])
-            let b1 = UInt32(data[offset + 1])
-            let b2 = UInt32(data[offset + 2])
-            let b3 = UInt32(data[offset + 3])
+        func readU32(_ buf: Data, at offset: Int, bigEndian: Bool = false) -> UInt32? {
+            guard offset >= 0, offset + 4 <= buf.count else { return nil }
+            let b0 = UInt32(buf[offset])
+            let b1 = UInt32(buf[offset + 1])
+            let b2 = UInt32(buf[offset + 2])
+            let b3 = UInt32(buf[offset + 3])
             return bigEndian
                 ? ((b0 << 24) | (b1 << 16) | (b2 << 8) | b3)
                 : (b0 | (b1 << 8) | (b2 << 16) | (b3 << 24))
         }
 
-        func checkSlice(at base: Int) -> Bool {
-            guard let magic = readU32(base) else { return false }
+        func readChunk(at fileOffset: UInt64, maxLength: Int = 65_536) -> Data {
+            do {
+                try handle.seek(toOffset: fileOffset)
+                return try handle.read(upToCount: maxLength) ?? Data()
+            } catch {
+                return Data()
+            }
+        }
+
+        func checkMachOSlice(at fileOffset: UInt64) -> Bool {
+            let sliceData = readChunk(at: fileOffset, maxLength: 65_536)
+            guard sliceData.count >= 28, let magic = readU32(sliceData, at: 0) else { return false }
             let headerSize: Int
             if magic == 0xFEEDFACF { headerSize = 32 }
             else if magic == 0xFEEDFACE { headerSize = 28 }
             else { return false }
 
-            guard let ncmds = readU32(base + 16) else { return false }
-            var offset = base + headerSize
+            guard let ncmds = readU32(sliceData, at: 16) else { return false }
+            var offset = headerSize
             for _ in 0..<min(ncmds, 512) {
-                guard let cmd = readU32(offset), let cmdsize = readU32(offset + 4), cmdsize >= 8 else { break }
-                if (cmd == 0x21 || cmd == 0x2C), let cryptid = readU32(offset + 16), cryptid != 0 {
+                guard let cmd = readU32(sliceData, at: offset),
+                      let cmdsize = readU32(sliceData, at: offset + 4),
+                      cmdsize >= 8 else { break }
+                if (cmd == 0x21 || cmd == 0x2C), let cryptid = readU32(sliceData, at: offset + 16), cryptid != 0 {
                     return true
                 }
                 offset += Int(cmdsize)
-                if offset >= data.count { break }
+                if offset >= sliceData.count { break }
             }
             return false
         }
 
-        guard let topMagic = readU32(0) else { return false }
+        let header = readChunk(at: 0, maxLength: 4096)
+        guard header.count >= 28, let topMagic = readU32(header, at: 0) else { return false }
         if topMagic == 0xBEBAFECA || topMagic == 0xCAFEBABE {
             let isBE = (topMagic == 0xBEBAFECA)
-            guard let nfat = readU32(4, bigEndian: isBE) else { return false }
+            guard let nfat = readU32(header, at: 4, bigEndian: isBE) else { return false }
             for i in 0..<min(Int(nfat), 8) {
                 let archEntry = 8 + i * 20
-                if let sliceOffset = readU32(archEntry + 8, bigEndian: isBE),
-                   checkSlice(at: Int(sliceOffset)) {
+                if let sliceOffset = readU32(header, at: archEntry + 8, bigEndian: isBE),
+                   checkMachOSlice(at: UInt64(sliceOffset)) {
                     return true
                 }
             }
             return false
         }
-        return checkSlice(at: 0)
+        return checkMachOSlice(at: 0)
     }
 }

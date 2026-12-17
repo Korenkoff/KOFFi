@@ -2,6 +2,27 @@ import Foundation
 import SwiftUI
 import AppKit
 
+public enum KoffiFormat {
+    /// Быстрое форматирование размера файла без аллокаций ByteCountFormatter / ICU (критично для 120 FPS скролла).
+    public static func fileSize(_ bytes: Int64) -> String {
+        guard bytes > 0 else { return "" }
+        let d = Double(bytes)
+        if bytes >= 1_000_000_000 {
+            return String(format: "%.2f ГБ", d / 1_000_000_000.0).replacingOccurrences(of: ".", with: ",")
+        } else if bytes >= 1_000_000 {
+            let mb = d / 1_000_000.0
+            if mb >= 100 {
+                return "\(Int(mb.rounded())) МБ"
+            }
+            return String(format: "%.1f МБ", mb).replacingOccurrences(of: ".", with: ",")
+        } else if bytes >= 1_000 {
+            return "\(Int((d / 1_000.0).rounded())) КБ"
+        } else {
+            return "\(bytes) Б"
+        }
+    }
+}
+
 public enum KoffiPalette {
     public static let successText = Color(nsColor: NSColor(name: nil) { appearance in
         appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
@@ -128,8 +149,7 @@ public struct AppEdition: Identifiable, Codable, Hashable, Sendable {
     public var minOS: String = ""
 
     public var formattedSize: String {
-        guard fileSizeBytes > 0 else { return "" }
-        return ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
+        KoffiFormat.fileSize(fileSizeBytes)
     }
 
     enum CodingKeys: String, CodingKey {
@@ -349,7 +369,7 @@ public struct LocalIPAFile: Identifiable, Codable, Hashable, Sendable {
     }
 
     public var formattedSize: String {
-        ByteCountFormatter.string(fromByteCount: fileSizeBytes, countStyle: .file)
+        KoffiFormat.fileSize(fileSizeBytes)
     }
 }
 

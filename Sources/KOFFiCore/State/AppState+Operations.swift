@@ -86,52 +86,80 @@ extension AppState {
         }
     }
 
-    // MARK: - Парсинг живого прогресса
+    // MARK: - Парсинг живого прогресса (прекомпилированные regex без аллокаций на каждой строке)
+
+    private static let downloadPctRegex = try? NSRegularExpression(pattern: #"(\d{1,3}(?:\.\d+)?)\s*%"#)
+    private static let downloadSpeedRegex = try? NSRegularExpression(pattern: #"\d+(?:[.,]\d+)?\s*(?:MB|MiB|KB|KiB|GB|B|МБ|КБ)/s"#, options: [.caseInsensitive])
+    private static let installPctRegex = try? NSRegularExpression(pattern: #"(\d{1,3})\s*%"#)
+
+    private static func firstMatch(_ regex: NSRegularExpression?, in text: String, group: Int = 0) -> String? {
+        guard let regex else { return nil }
+        let nsRange = NSRange(text.startIndex..<text.endIndex, in: text)
+        guard let match = regex.firstMatch(in: text, range: nsRange),
+              group < match.numberOfRanges,
+              let range = Range(match.range(at: group), in: text) else { return nil }
+        return String(text[range])
+    }
 
     internal func parseDownloadProgressLine(_ line: String) {
-        if let pctRange = line.range(of: #"(\d{1,3}(?:\.\d+)?)\s*%"#, options: .regularExpression) {
-            let numStr = String(line[pctRange]).replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
-            if let pct = Double(numStr) {
-                progressValue = min(1.0, max(0.0, pct / 100.0))
+        if line.contains("%"),
+           let numStr = Self.firstMatch(Self.downloadPctRegex, in: line, group: 1),
+           let pct = Double(numStr) {
+            let clamped = min(1.0, max(0.0, pct / 100.0))
+            if progressValue == nil || abs((progressValue ?? 0) - clamped) >= 0.005 || clamped >= 1.0 {
+                progressValue = clamped
             }
         }
-        if let spdRange = line.range(of: #"\d+(?:[.,]\d+)?\s*(?:MB|MiB|KB|KiB|GB|B|МБ|КБ)/s"#, options: [.regularExpression, .caseInsensitive]) {
-            progressDetail = String(line[spdRange])
+        if line.contains("/s") || line.contains("/S"),
+           let spd = Self.firstMatch(Self.downloadSpeedRegex, in: line),
+           progressDetail != spd {
+            progressDetail = spd
         }
     }
 
     internal func parseInstallProgressLine(_ line: String) {
         let lower = line.lowercased()
-        if let pctRange = line.range(of: #"(\d{1,3})\s*%"#, options: .regularExpression) {
-            let numStr = String(line[pctRange]).replacingOccurrences(of: "%", with: "").trimmingCharacters(in: .whitespaces)
-            if let pct = Double(numStr) {
-                progressValue = min(1.0, max(0.0, pct / 100.0))
+        if line.contains("%"),
+           let numStr = Self.firstMatch(Self.installPctRegex, in: line, group: 1),
+           let pct = Double(numStr) {
+            let clamped = min(1.0, max(0.0, pct / 100.0))
+            if progressValue == nil || abs((progressValue ?? 0) - clamped) >= 0.01 || clamped >= 1.0 {
+                progressValue = clamped
             }
         }
+        var nextDetail: String?
+        var minProgress: Double?
         if lower.contains("copying") || lower.contains("uploading") {
-            progressDetail = "Копируем на iPhone"
-            if progressValue == nil { progressValue = 0.2 }
+            nextDetail = "Копируем на iPhone"
+            if progressValue == nil { minProgress = 0.2 }
         } else if lower.contains("creatingstagingdirectory") {
-            progressDetail = "Подготовка"
-            progressValue = max(progressValue ?? 0, 0.35)
+            nextDetail = "Подготовка"
+            minProgress = 0.35
         } else if lower.contains("extractingpackage") {
-            progressDetail = "Распаковываем"
-            progressValue = max(progressValue ?? 0, 0.50)
+            nextDetail = "Распаковываем"
+            minProgress = 0.50
         } else if lower.contains("inspectingpackage") {
-            progressDetail = "Проверяем пакет"
-            progressValue = max(progressValue ?? 0, 0.62)
+            nextDetail = "Проверяем пакет"
+            minProgress = 0.62
         } else if lower.contains("verifyingapplication") || lower.contains("preflightingapplication") {
-            progressDetail = "Проверяем подпись"
-            progressValue = max(progressValue ?? 0, 0.74)
+            nextDetail = "Проверяем подпись"
+            minProgress = 0.74
         } else if lower.contains("installingapplication") || lower.contains("creatingcontainer") {
-            progressDetail = "Устанавливаем"
-            progressValue = max(progressValue ?? 0, 0.86)
+            nextDetail = "Устанавливаем"
+            minProgress = 0.86
         } else if lower.contains("postflightingapplication") || lower.contains("generatingapplicationmap") {
-            progressDetail = "Завершаем"
-            progressValue = max(progressValue ?? 0, 0.95)
+            nextDetail = "Завершаем"
+            minProgress = 0.95
         } else if lower.contains("complete") {
-            progressDetail = "Готово"
-            progressValue = 1.0
+            nextDetail = "Готово"
+            minProgress = 1.0
+        }
+        if let nextDetail, progressDetail != nextDetail {
+            progressDetail = nextDetail
+        }
+        if let minProgress {
+            let target = max(progressValue ?? 0, minProgress)
+            if progressValue != target { progressValue = target }
         }
     }
 

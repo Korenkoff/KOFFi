@@ -381,25 +381,27 @@ public struct MainView: View {
             }
             .background(SplitViewAnimationFix())
             .overlay(alignment: .bottom) {
-                if state.isBusy || state.statusText != "Готов к работе" {
-                    GlassGroup(spacing: 8) {
-                        Group {
-                            if state.progressValue == nil {
-                                statusToastContent
-                                    .koffiGlassCapsule()
-                            } else {
-                                statusToastContent
-                                    .koffiGlassPanel(cornerRadius: KoffiRadius.large)
+                Group {
+                    if state.isBusy || state.statusText != "Готов к работе" {
+                        GlassGroup(spacing: 8) {
+                            Group {
+                                if state.progressValue == nil {
+                                    statusToastContent
+                                        .koffiGlassCapsule()
+                                } else {
+                                    statusToastContent
+                                        .koffiGlassPanel(cornerRadius: KoffiRadius.large)
+                                }
                             }
+                            .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
+                            .padding(.horizontal, 22)
+                            .padding(.bottom, 16)
                         }
-                        .shadow(color: .black.opacity(0.16), radius: 14, y: 5)
-                        .padding(.horizontal, 22)
-                        .padding(.bottom, 16)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
                     }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
+                .animation(.easeInOut(duration: 0.25), value: state.isBusy || state.statusText != "Готов к работе")
             }
-            .animation(.easeInOut(duration: 0.25), value: state.isBusy || state.statusText != "Готов к работе")
             .navigationTitle("")
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
@@ -453,10 +455,13 @@ public struct MainView: View {
         .onDrop(of: [.fileURL], isTargeted: $isGlobalIPADropTargeted) { providers in
             guard let provider = providers.first else { return false }
             provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                guard let url = extractDroppedFileURL(from: item),
-                      url.pathExtension.lowercased() == "ipa" else { return }
+                guard let url = extractDroppedFileURL(from: item) else { return }
                 Task { @MainActor in
-                    state.openIncomingIPA(url: url)
+                    if url.pathExtension.lowercased() == "ipa" {
+                        state.openIncomingIPA(url: url)
+                    } else {
+                        state.statusText = "Поддерживается перетаскивание только файлов .ipa"
+                    }
                 }
             }
             return true

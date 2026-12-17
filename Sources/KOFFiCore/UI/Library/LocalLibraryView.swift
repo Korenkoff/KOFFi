@@ -33,26 +33,25 @@ private struct LocalIPARowView<Icon: View>: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
                 HStack(spacing: 6) {
-                    Button("Подписать", action: onSign)
-                        .fixedSize(horizontal: true, vertical: false)
-                        .koffiGlassButton()
-                        .controlSize(.small)
+                    Button(action: onSign) {
+                        Text("Подписать")
+                            .font(.subheadline.weight(.medium))
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                    .koffiRowButton()
 
                     Button(action: onInstall) {
                         Text("Установить")
                             .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
                     }
                     .fixedSize(horizontal: true, vertical: false)
-                    .koffiGlassButton()
-                    .controlSize(.small)
+                    .koffiRowButton()
 
                     Button(role: .destructive, action: onTrash) {
                         Image(systemName: "trash")
                     }
                     .help("Переместить в Корзину")
-                    .koffiGlassIconButton()
-                    .controlSize(.small)
+                    .koffiRowIconButton(destructive: true)
                 }
             }
         }
@@ -76,7 +75,7 @@ struct LocalLibraryView: View {
     @State private var showCleanupConfirm = false
 
     private var duplicateCount: Int {
-        state.oldDuplicateLocalIPAs().count
+        state.oldDuplicateLocalIPACount
     }
 
     private var displayedIPAs: [LocalIPAFile] {
