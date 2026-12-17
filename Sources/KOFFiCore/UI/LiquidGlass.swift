@@ -20,6 +20,7 @@ public struct GlassGroup<Content: View>: View {
     }
 
     public var body: some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             GlassEffectContainer(spacing: spacing) {
                 content
@@ -27,6 +28,9 @@ public struct GlassGroup<Content: View>: View {
         } else {
             content
         }
+        #else
+        content
+        #endif
     }
 }
 
@@ -61,6 +65,7 @@ public extension View {
         interactive: Bool = false
     ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if let tint {
                 if interactive {
@@ -89,6 +94,20 @@ public extension View {
                     shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
                 )
         }
+        #else
+        self
+            .background {
+                ZStack {
+                    shape.fill(.ultraThinMaterial)
+                    if let tint {
+                        shape.fill(tint)
+                    }
+                }
+            }
+            .overlay(
+                shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+            )
+        #endif
     }
 
     @ViewBuilder
@@ -96,6 +115,7 @@ public extension View {
         tint: Color? = nil,
         interactive: Bool = false
     ) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if let tint {
                 if interactive {
@@ -124,6 +144,20 @@ public extension View {
                     Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
                 )
         }
+        #else
+        self
+            .background {
+                ZStack {
+                    Capsule().fill(.ultraThinMaterial)
+                    if let tint {
+                        Capsule().fill(tint)
+                    }
+                }
+            }
+            .overlay(
+                Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 0.8)
+            )
+        #endif
     }
 
     /// Лёгкая подсветка строки при наведении без живого Metal-шейдера .glassEffect()
@@ -156,6 +190,7 @@ public extension View {
 
     @ViewBuilder
     func koffiGlassButton(prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if prominent {
                 self.buttonStyle(.glassProminent)
@@ -173,10 +208,20 @@ public extension View {
                     .buttonBorderShape(.capsule)
             }
         }
+        #else
+        if prominent {
+            self.buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
+        } else {
+            self.buttonStyle(.bordered)
+                .buttonBorderShape(.capsule)
+        }
+        #endif
     }
 
     @ViewBuilder
     func koffiGlassIconButton(prominent: Bool = false) -> some View {
+        #if compiler(>=6.2)
         if #available(macOS 26.0, *) {
             if prominent {
                 self.buttonStyle(.glassProminent)
@@ -194,6 +239,15 @@ public extension View {
                     .buttonBorderShape(.circle)
             }
         }
+        #else
+        if prominent {
+            self.buttonStyle(.borderedProminent)
+                .buttonBorderShape(.circle)
+        } else {
+            self.buttonStyle(.bordered)
+                .buttonBorderShape(.circle)
+        }
+        #endif
     }
 
     @ViewBuilder

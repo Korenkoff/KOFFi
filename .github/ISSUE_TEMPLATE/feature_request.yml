@@ -1,0 +1,16 @@
+name: Предложить идею
+description: Предложить новую функцию или улучшение KOFFi
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: Описание идеи
+      description: Какую задачу решает эта функция и как она должна работать?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Дополнительный контекст
+      description: Скриншоты, примеры или ссылки (если есть).

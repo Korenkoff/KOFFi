@@ -1,0 +1,34 @@
+name: Сообщить об ошибке
+description: Нашли баг или проблему в работе KOFFi
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: Что произошло?
+      description: Опишите проблему и ожидаемое поведение.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги воспроизведения
+      placeholder: |
+        1. Открыть вкладку «...»
+        2. Нажать «...»
+        3. Происходит ошибка «...»
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия KOFFi и macOS
+      placeholder: "например: KOFFi 2.26, macOS 26.2 (M3)"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Логи (Настройки → Для продвинутых → Журнал)
+      description: Пароли и токены в журнале KOFFi маскируются автоматически, но перед отправкой лучше просмотреть текст.
+      render: text
