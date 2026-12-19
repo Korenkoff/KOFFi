@@ -1,12 +1,20 @@
 <div align="center">
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/icon-dark.png" />
+  <source media="(prefers-color-scheme: light)" srcset="docs/icon-light.png" />
+  <img alt="KOFFi" src="docs/icon-dark.png" width="96" />
+</picture>
+
 # KOFFi
 
 Менеджер iOS-приложений для macOS (Apple Silicon) на SwiftUI.
 
 [![Release](https://img.shields.io/github/v/release/Korenkoff/KOFFi?style=flat-square&label=Release&color=007AFF)](https://github.com/Korenkoff/KOFFi/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Korenkoff/KOFFi/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Korenkoff/KOFFi/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-555?style=flat-square)](LICENSE)
+[![Platform](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-black?style=flat-square&logo=apple)](#требования)
+[![Swift](https://img.shields.io/badge/Swift-5.10%2B%20%2F%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](#сборка-из-исходников)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 [Скачать .dmg](https://github.com/Korenkoff/KOFFi/releases/latest) · [История изменений](CHANGELOG.md) · [Сообщить об ошибке](https://github.com/Korenkoff/KOFFi/issues/new/choose)
 
