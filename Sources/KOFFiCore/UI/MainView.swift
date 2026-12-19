@@ -219,8 +219,7 @@ public struct MainView: View {
                                 PopoverRowButton {
                                     showDevicePopover = false
                                     Task {
-                                        await state.refreshDevices()
-                                        await state.loadDeviceDetails()
+                                        await state.refreshDevices(forceReloadDetails: true)
                                     }
                                 } label: {
                                     Label("Обновить устройства", systemImage: "arrow.clockwise")

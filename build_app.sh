@@ -7,7 +7,7 @@ if [ "$1" = "--offline" ]; then
     OFFLINE=1
 fi
 
-APP_VERSION="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo "2.26")"
+APP_VERSION="$(tr -d '[:space:]' < VERSION 2>/dev/null || echo "2.27")"
 SIGN_IDENTITY="${CODESIGN_IDENTITY:--}"
 swift build -c release --arch arm64
 BIN_PATH="$(swift build -c release --arch arm64 --show-bin-path)/KOFFi"

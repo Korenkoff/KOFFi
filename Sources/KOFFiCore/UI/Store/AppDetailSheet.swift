@@ -46,13 +46,16 @@ struct AppDetailSheet: View {
         let acc = state.accounts.first(where: { $0.id == effAccId })
         guard let ed, let acc, acc.hasStoredToken else { return }
         let targetEdId = ed.id
+        let targetAccId = acc.id
         isLoadingVersions = true
         isLoadingVersionMeta = false
         versions = []
         selectedVersionId = ""
         inspectTask = Task {
             let res = await state.checkEditionInAccountLibrary(app: app, edition: ed, account: acc)
-            guard !Task.isCancelled, selectedEditionId == targetEdId else { return }
+            guard !Task.isCancelled,
+                  selectedEditionId == targetEdId,
+                  (selectedAccountId ?? state.activeAccountId) == targetAccId else { return }
             versions = res.versions
             isLoadingVersions = false
 
@@ -64,7 +67,9 @@ struct AppDetailSheet: View {
                 versionIds: res.versions.map(\.versionId),
                 account: acc
             )
-            guard !Task.isCancelled, selectedEditionId == targetEdId else { return }
+            guard !Task.isCancelled,
+                  selectedEditionId == targetEdId,
+                  (selectedAccountId ?? state.activeAccountId) == targetAccId else { return }
             versions = versions.map { item in
                 if let info = meta[item.versionId] {
                     return AppVersionItem(
@@ -142,7 +147,7 @@ struct AppDetailSheet: View {
                                     selectedEditionId = ed.id
                                     versions = []
                                     selectedVersionId = ""
-                                    if ownState == .unknown {
+                                    if ownState == .unknown || ownState == .owned {
                                         inspectSingleEdition(editionId: ed.id)
                                     }
                                 } label: {
@@ -311,6 +316,7 @@ struct AppDetailSheet: View {
             selectedAccountId = initialAcc
             if let ownedEd = app.editions.first(where: { state.ownershipState(accountId: initialAcc, edition: $0) == .owned }) {
                 selectedEditionId = ownedEd.id
+                inspectSingleEdition(editionId: ownedEd.id, accountId: initialAcc)
             } else {
                 selectedEditionId = app.editions.first?.id ?? ""
             }

@@ -90,13 +90,14 @@ public enum CatalogParser {
             )
         }
 
-        func inspect(_ obj: Any) {
+        func inspect(_ obj: Any, depth: Int) {
+            guard depth < 32 else { return }
             if let arr = obj as? [Any] {
                 for item in arr {
                     if let s = item as? String, s.count >= 6, s.allSatisfy(\.isNumber) {
                         result[s] = AvailabilityMeta(isAvailable: true)
                     } else if let d = item as? [String: Any] {
-                        inspect(d)
+                        inspect(d, depth: depth + 1)
                     }
                 }
             } else if let dict = obj as? [String: Any] {
@@ -109,13 +110,13 @@ public enum CatalogParser {
                             result[k] = meta
                         }
                     } else if v is [String: Any] || v is [Any] {
-                        inspect(v)
+                        inspect(v, depth: depth + 1)
                     }
                 }
             }
         }
 
-        inspect(root)
+        inspect(root, depth: 0)
         return result
     }
 
@@ -290,10 +291,10 @@ public enum CatalogParser {
         return (openApps, availMap)
     }
 
-    /// Сравнение версий вида "15.4.1" и "15.10.0": возвращает true, если latest строго новее current.
+    /// Сравнение версий вида "15.4.1", "v15.10.0": возвращает true, если latest строго новее current.
     public static func isNewerVersion(_ latest: String, than current: String) -> Bool {
-        let a = latest.trimmingCharacters(in: .whitespacesAndNewlines)
-        let b = current.trimmingCharacters(in: .whitespacesAndNewlines)
+        let a = latest.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "v" || $0 == "V" })
+        let b = current.trimmingCharacters(in: .whitespacesAndNewlines).drop(while: { $0 == "v" || $0 == "V" })
         guard !a.isEmpty, !b.isEmpty, a != b else { return false }
 
         let partsA = a.split(separator: ".").map { Int($0.prefix(while: \.isNumber)) ?? 0 }
@@ -305,6 +306,12 @@ public enum CatalogParser {
             if va != vb { return va > vb }
         }
         return false
+    }
+
+    public static func isValidDeviceUDID(_ raw: String) -> Bool {
+        let s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty, !s.hasPrefix("-"), s.count >= 8, s.count <= 64 else { return false }
+        return s.range(of: #"^[A-Za-z0-9-]+$"#, options: .regularExpression) != nil
     }
 
     public static func isValidAppId(_ raw: String) -> Bool {

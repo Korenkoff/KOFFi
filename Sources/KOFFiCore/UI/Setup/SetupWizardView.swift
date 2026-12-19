@@ -546,6 +546,10 @@ public struct SetupWizardView: View {
             }
 
             let extractedUV = tmp.appendingPathComponent("uv-aarch64-apple-darwin/uv")
+            let vals = try? extractedUV.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey])
+            guard vals?.isSymbolicLink != true, vals?.isRegularFile == true else {
+                throw NSError(domain: "KOFFi", code: 4, userInfo: [NSLocalizedDescriptionKey: "В архиве uv обнаружен некорректный файл"])
+            }
             try? fm.removeItem(atPath: uvPath)
             try fm.copyItem(at: extractedUV, to: URL(fileURLWithPath: uvPath))
             try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: uvPath)
@@ -555,7 +559,8 @@ public struct SetupWizardView: View {
         progress = 0.68
         let installRes = try await ShellEngine.shared.run(
             uvPath,
-            args: ["tool", "install", "--managed-python", "pymobiledevice3"]
+            args: ["tool", "install", "--force", "--managed-python", "pymobiledevice3"],
+            timeout: .seconds(300)
         ) { line in
             Task { @MainActor in
                 state.log(line)

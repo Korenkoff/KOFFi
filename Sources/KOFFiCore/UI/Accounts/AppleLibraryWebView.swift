@@ -214,7 +214,7 @@ struct ApplePurchasesWebView: NSViewRepresentable {
       }
 
       function maybeForwardJSON(url, text) {
-        if (!text || typeof text !== 'string' || text.length < 20) return;
+        if (!text || typeof text !== 'string' || text.length < 20 || text.length > 10485760) return;
         var t = text.trim();
         if (t[0] !== '{' && t[0] !== '[') return;
         if (t.indexOf('adamId') !== -1 || t.indexOf('plis') !== -1 ||
@@ -388,20 +388,37 @@ struct ApplePurchasesWebView: NSViewRepresentable {
             self.onCapturedJSON = onCapturedJSON
         }
 
+        private static let trustedCaptureHosts: Set<String> = [
+            "reportaproblem.apple.com",
+            "finance-app.itunes.apple.com"
+        ]
+        private static let maxCapturedPayloadBytes = 10 * 1024 * 1024
+
         private func syncState(_ webView: WKWebView, loading: Bool? = nil) {
             let back = webView.canGoBack
-            let host = webView.url?.host
+            let currentURL = webView.url
+            let host = currentURL?.host
             DispatchQueue.main.async {
                 if let loading { self.isLoading = loading }
                 self.canGoBack = back
-                if let host, !host.isEmpty { self.currentHost = host }
+                if let host, !host.isEmpty {
+                    self.currentHost = host
+                } else if let currentURL {
+                    self.currentHost = currentURL.scheme ?? ""
+                }
             }
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            let origin = message.frameInfo.securityOrigin
+            guard origin.`protocol`.lowercased() == "https",
+                  Self.trustedCaptureHosts.contains(origin.host.lowercased()) else {
+                return
+            }
             guard message.name == "koffiCapture",
                   let dict = message.body as? [String: Any],
-                  let body = dict["body"] as? String else { return }
+                  let body = dict["body"] as? String,
+                  body.utf8.count <= Self.maxCapturedPayloadBytes else { return }
             onCapturedJSON(body)
         }
 
@@ -435,8 +452,14 @@ struct ApplePurchasesWebView: NSViewRepresentable {
                 return
             }
             let scheme = url.scheme?.lowercased() ?? ""
-            if scheme == "about" || scheme == "blob" || scheme == "data" {
+            if scheme == "blob" {
                 decisionHandler(.allow)
+                return
+            }
+            if scheme == "about" {
+                let raw = url.absoluteString.lowercased()
+                let isSafeAbout = (raw == "about:blank" || raw == "about:srcdoc")
+                decisionHandler(isSafeAbout ? .allow : .cancel)
                 return
             }
             guard scheme == "https", let host = url.host?.lowercased() else {

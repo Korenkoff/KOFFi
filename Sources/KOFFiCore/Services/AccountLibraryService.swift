@@ -52,7 +52,8 @@ final class AccountLibraryService: @unchecked Sendable {
             return ""
         }
 
-        func walk(_ obj: Any, inheritedDate: String) {
+        func walk(_ obj: Any, inheritedDate: String, depth: Int) {
+            guard depth < 32 else { return }
             if let dict = obj as? [String: Any] {
                 if isNonAppDict(dict) { return }
 
@@ -68,6 +69,7 @@ final class AccountLibraryService: @unchecked Sendable {
                         art = u
                     }
                     if art.hasPrefix("//") { art = "https:" + art }
+                    if art.hasPrefix("http://") { art = "https://" + art.dropFirst("http://".count) }
                     if art.contains("{w}") {
                         art = art.replacingOccurrences(of: "{w}", with: "256")
                             .replacingOccurrences(of: "{h}", with: "256")
@@ -86,15 +88,15 @@ final class AccountLibraryService: @unchecked Sendable {
 
                 for (_, v) in dict {
                     if v is [String: Any] || v is [Any] {
-                        walk(v, inheritedDate: effectiveDate)
+                        walk(v, inheritedDate: effectiveDate, depth: depth + 1)
                     }
                 }
             } else if let arr = obj as? [Any] {
-                for item in arr { walk(item, inheritedDate: inheritedDate) }
+                for item in arr { walk(item, inheritedDate: inheritedDate, depth: depth + 1) }
             }
         }
 
-        walk(root, inheritedDate: "")
+        walk(root, inheritedDate: "", depth: 0)
         return Array(found.values)
     }
 

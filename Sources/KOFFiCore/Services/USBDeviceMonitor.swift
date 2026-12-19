@@ -10,7 +10,12 @@ final class USBDeviceMonitor: @unchecked Sendable {
         init(_ monitor: USBDeviceMonitor) { self.monitor = monitor }
     }
 
-    private let queue = DispatchQueue(label: "com.koffi.usb.monitor", qos: .utility)
+    private static let queueKey = DispatchSpecificKey<Void>()
+    private let queue: DispatchQueue = {
+        let q = DispatchQueue(label: "com.koffi.usb.monitor", qos: .utility)
+        q.setSpecific(key: USBDeviceMonitor.queueKey, value: ())
+        return q
+    }()
     private var notifyPort: IONotificationPortRef?
     private var addedIterator: io_iterator_t = 0
     private var removedIterator: io_iterator_t = 0
@@ -66,8 +71,12 @@ final class USBDeviceMonitor: @unchecked Sendable {
     }
 
     func stop() {
-        queue.sync {
+        if DispatchQueue.getSpecific(key: Self.queueKey) != nil {
             stopOnQueue()
+        } else {
+            queue.sync {
+                stopOnQueue()
+            }
         }
     }
 

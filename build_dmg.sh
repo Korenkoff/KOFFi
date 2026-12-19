@@ -5,7 +5,7 @@ export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 APP="KOFFi.app"
 
 pkill -x KOFFi 2>/dev/null || true
-./build_app.sh
+./build_app.sh "$@"
 
 VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP/Contents/Info.plist")"
 mkdir -p dist

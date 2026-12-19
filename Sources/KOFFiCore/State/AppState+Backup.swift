@@ -41,19 +41,51 @@ extension AppState {
 
     public func importSafeDump(from url: URL, replaceExisting: Bool) {
         do {
+            let maxDumpBytes: Int64 = 50 * 1024 * 1024
+            if let fileSize = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64),
+               fileSize > maxDumpBytes {
+                statusText = "Файл дампа слишком велик (макс. 50 МБ)"
+                return
+            }
+
             let data = try Data(contentsOf: url)
+            guard data.count <= Int(maxDumpBytes) else {
+                statusText = "Файл дампа слишком велик (макс. 50 МБ)"
+                return
+            }
             let decoder = JSONDecoder()
             decoder.dateDecodingStrategy = .iso8601
             let dump = try decoder.decode(KoffiConfigDump.self, from: data)
 
             let candidateAnisette = dump.settings.anisetteServerURL.trimmingCharacters(in: .whitespacesAndNewlines)
-            if let parsedURL = URL(string: candidateAnisette),
+            if !candidateAnisette.contains(where: { $0.isNewline }),
+               let parsedURL = URL(string: candidateAnisette),
                let scheme = parsedURL.scheme?.lowercased(),
-               (scheme == "https" || scheme == "http"),
-               parsedURL.host != nil {
-                anisetteServerURL = candidateAnisette
+               let host = parsedURL.host?.lowercased(), !host.isEmpty {
+                let isLocalhost = (host == "localhost" || host == "127.0.0.1" || host == "::1")
+                if scheme == "https" || (scheme == "http" && isLocalhost) {
+                    anisetteServerURL = candidateAnisette
+                }
             }
             installAfterDownload = dump.settings.installAfterDownload
+
+            // Очищаем и дедуплицируем аккаунты из дампа
+            var seenImportedEmails = Set<String>()
+            var cleanDumpAccounts: [DumpAccountEntry] = []
+            for rawEntry in dump.accounts {
+                let email = rawEntry.email.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !email.isEmpty, !email.hasPrefix("-") else { continue }
+                let lowEmail = email.lowercased()
+                guard seenImportedEmails.insert(lowEmail).inserted else { continue }
+                let label = rawEntry.label.trimmingCharacters(in: .whitespacesAndNewlines)
+                let region = rawEntry.region.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+                cleanDumpAccounts.append(DumpAccountEntry(
+                    id: rawEntry.id,
+                    label: label.isEmpty ? email : label,
+                    email: email,
+                    region: region.count == 2 ? region : "RU"
+                ))
+            }
 
             var idMap: [UUID: UUID] = [:]
             var addedAccounts = 0
@@ -63,7 +95,7 @@ extension AppState {
                     accounts.map { ($0.email.lowercased(), $0) },
                     uniquingKeysWith: { first, second in first.hasStoredToken ? first : second }
                 )
-                let importedEmails = Set(dump.accounts.map { $0.email.lowercased() })
+                let importedEmails = Set(cleanDumpAccounts.map { $0.email.lowercased() })
                 for oldAcc in accounts where !importedEmails.contains(oldAcc.email.lowercased()) {
                     KeychainVault.shared.deleteAccountData(accountId: oldAcc.id)
                     WKWebsiteDataStore.remove(forIdentifier: oldAcc.id) { _ in }
@@ -73,7 +105,7 @@ extension AppState {
                 }
 
                 var rebuilt: [AppleAccountProfile] = []
-                for entry in dump.accounts {
+                for entry in cleanDumpAccounts {
                     if var existing = existingByEmail[entry.email.lowercased()] {
                         existing.label = entry.label
                         existing.region = entry.region
@@ -90,7 +122,7 @@ extension AppState {
                 }
                 accounts = rebuilt
             } else {
-                for entry in dump.accounts {
+                for entry in cleanDumpAccounts {
                     if let idx = accounts.firstIndex(where: { $0.email.lowercased() == entry.email.lowercased() }) {
                         idMap[entry.id] = accounts[idx].id
                     } else {
@@ -108,9 +140,46 @@ extension AppState {
                 activeAccountId = accounts.first(where: { $0.hasStoredToken })?.id ?? accounts.first?.id
             }
 
-            let remappedCatalog = dump.catalog.map { item -> CatalogApp in
+            var seenAppIds = Set<String>()
+            let remappedCatalog: [CatalogApp] = dump.catalog.compactMap { item in
                 var copy = item
-                if let pref = item.preferredAccountId { copy.preferredAccountId = idMap[pref] ?? pref }
+                copy.name = copy.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !copy.name.isEmpty else { return nil }
+                if copy.id.isEmpty || !seenAppIds.insert(copy.id).inserted {
+                    copy.id = UUID().uuidString
+                    seenAppIds.insert(copy.id)
+                }
+                if let rawIcon = copy.iconUrl?.trimmingCharacters(in: .whitespacesAndNewlines), !rawIcon.isEmpty {
+                    if rawIcon.hasPrefix("https://") {
+                        copy.iconUrl = rawIcon
+                    } else if rawIcon.hasPrefix("http://") {
+                        copy.iconUrl = "https://" + rawIcon.dropFirst("http://".count)
+                    } else {
+                        copy.iconUrl = nil
+                    }
+                } else {
+                    copy.iconUrl = nil
+                }
+                var seenEdIds = Set<String>()
+                copy.editions = copy.editions.compactMap { ed in
+                    var e = ed
+                    let cleanAid = e.appId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    let cleanBid = e.bundleId.trimmingCharacters(in: .whitespacesAndNewlines)
+                    e.appId = CatalogParser.isValidAppId(cleanAid) ? cleanAid : ""
+                    e.bundleId = CatalogParser.isValidBundleId(cleanBid) ? cleanBid : ""
+                    guard !e.appId.isEmpty || !e.bundleId.isEmpty else { return nil }
+                    e.fileSizeBytes = max(0, e.fileSizeBytes)
+                    if e.id.isEmpty || !seenEdIds.insert(e.id).inserted {
+                        e.id = UUID().uuidString
+                        seenEdIds.insert(e.id)
+                    }
+                    return e
+                }
+                guard !copy.editions.isEmpty else { return nil }
+                if let pref = item.preferredAccountId {
+                    let mapped = idMap[pref] ?? pref
+                    copy.preferredAccountId = accounts.contains(where: { $0.id == mapped }) ? mapped : nil
+                }
                 return copy
             }
 

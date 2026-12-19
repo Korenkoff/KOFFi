@@ -200,8 +200,7 @@ struct KOFFiApp: App {
 
                 Button("Обновить список устройств") {
                     Task {
-                        await state.refreshDevices()
-                        await state.loadDeviceDetails()
+                        await state.refreshDevices(forceReloadDetails: true)
                     }
                 }
                 .keyboardShortcut("u", modifiers: .command)

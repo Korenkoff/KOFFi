@@ -63,8 +63,12 @@ struct AccountLibrarySheet: View {
     @State private var selectedItemForVersions: AccountLibraryItem?
     @State private var showAppleWebSync = false
 
+    private var liveAccount: AppleAccountProfile {
+        state.accounts.first(where: { $0.id == account.id }) ?? account
+    }
+
     private var items: [AccountLibraryItem] {
-        let all = state.libraryItems(for: account)
+        let all = state.libraryItems(for: liveAccount)
         let q = searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if q.isEmpty { return all }
         return all.filter {
@@ -76,11 +80,12 @@ struct AccountLibrarySheet: View {
     }
 
     var body: some View {
+        let acc = liveAccount
         VStack(alignment: .leading, spacing: 14) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Библиотека «\(account.label)»").font(.title2.bold())
-                    Text("\(account.email) [\(account.region)] • Приложений: \(state.libraryCount(for: account))")
+                    Text("Библиотека «\(acc.label)»").font(.title2.bold())
+                    Text("\(acc.email) [\(acc.region)] • Приложений: \(state.libraryCount(for: acc))")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -120,7 +125,7 @@ struct AccountLibrarySheet: View {
                         quickCheckResult = await state.checkManualIdentifierInLibrary(
                             name: "",
                             rawId: quickCheckInput,
-                            account: account
+                            account: acc
                         )
                         isQuickChecking = false
                     }
@@ -170,7 +175,7 @@ struct AccountLibrarySheet: View {
                                         cacheIconKey: item.catalogAppId ?? "lib_\(item.id)",
                                         appId: item.appId,
                                         bundleId: item.bundleId,
-                                        account: account,
+                                        account: acc,
                                         installAfter: state.installAfterDownload
                                     )
                                 }
@@ -184,7 +189,7 @@ struct AccountLibrarySheet: View {
         .padding(22)
         .frame(width: 640, height: 580)
         .sheet(isPresented: $showAppleWebSync) {
-            AppleLibraryWebSheet(account: account)
+            AppleLibraryWebSheet(account: acc)
                 .environment(state)
         }
         .sheet(item: $selectedItemForVersions) { item in
@@ -194,7 +199,7 @@ struct AccountLibrarySheet: View {
                 category: item.category,
                 iconUrl: item.iconUrl,
                 editions: [AppEdition(id: "ed_\(item.id)", title: item.editionTitle, appId: item.appId, bundleId: item.bundleId)],
-                preferredAccountId: account.id
+                preferredAccountId: acc.id
             )
             AppDetailSheet(app: syntheticApp, onRequestLogin: {})
                 .environment(state)

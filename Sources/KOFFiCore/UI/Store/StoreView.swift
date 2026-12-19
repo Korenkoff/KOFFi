@@ -367,12 +367,12 @@ struct StoreView: View {
                     .padding(.vertical, 40)
                     .koffiGlassPanel(cornerRadius: KoffiRadius.large)
                 } else {
+                    let ownedIds = state.ownedCatalogAppIds
                     LazyVGrid(columns: Self.gridColumns, spacing: 2) {
                         ForEach(displayedCatalog) { app in
-                            let effectiveAccId = app.preferredAccountId ?? state.activeAccountId
                             StoreCatalogRowView(
                                 app: app,
-                                isOwned: state.isAppOwnedInLibrary(app, accountId: effectiveAccId),
+                                isOwned: ownedIds.contains(app.id),
                                 actionLabel: actionTitle,
                                 onOpenDetail: { selectedAppForDetail = app },
                                 onAction: {

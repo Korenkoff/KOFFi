@@ -427,4 +427,325 @@ final class KOFFiCoreTests: XCTestCase {
         }
         XCTAssertEqual(maxActive, 1)
     }
+
+    // MARK: - Security Audit, Bug-Bash & Resilience Regression Tests
+
+    func testZipWildcardCollisionAndSymlinkTraversalDefense() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("koffi_sec_zip_\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        // 1. Создаём два соседних .ipa: "Sber 1.ipa" и "Sber [12].ipa" (проверка защиты от glob-подмены в Info-ZIP)
+        let decoyIPA = tmp.appendingPathComponent("Sber 1.ipa").path
+        let targetIPA = tmp.appendingPathComponent("Sber [12].ipa").path
+        let symlinkIPA = tmp.appendingPathComponent("Symlink.ipa").path
+        let secretTarget = tmp.appendingPathComponent("secret_plist.plist")
+
+        let secretPlist: [String: Any] = [
+            "CFBundleDisplayName": "УТЕЧКА ПО СИМЛИНКУ",
+            "CFBundleIdentifier": "com.evil.leak",
+            "CFBundleShortVersionString": "9.9.9"
+        ]
+        try PropertyListSerialization.data(fromPropertyList: secretPlist, format: .xml, options: 0).write(to: secretTarget)
+
+        let decoyPlistData = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleDisplayName": "Поддельный IPA", "CFBundleIdentifier": "ru.fake.decoy", "CFBundleShortVersionString": "1.0"],
+            format: .binary,
+            options: 0
+        )
+        let targetPlistData = try PropertyListSerialization.data(
+            fromPropertyList: [
+                "CFBundleDisplayName": "Настоящий Сбер",
+                "CFBundleIdentifier": "ru.sber.real",
+                "CFBundleShortVersionString": "15.10.0",
+                "CFBundleExecutable": "RealExec"
+            ],
+            format: .binary,
+            options: 0
+        )
+        let decoyPlistFile = tmp.appendingPathComponent("decoy.plist")
+        let targetPlistFile = tmp.appendingPathComponent("target.plist")
+        try decoyPlistData.write(to: decoyPlistFile)
+        try targetPlistData.write(to: targetPlistFile)
+
+        // Создаём зашифрованный Mach-O бинарник для targetIPA
+        var machO = Data(count: 128)
+        func putLE32(_ v: UInt32, _ off: Int) {
+            machO[off] = UInt8(v & 0xFF)
+            machO[off + 1] = UInt8((v >> 8) & 0xFF)
+            machO[off + 2] = UInt8((v >> 16) & 0xFF)
+            machO[off + 3] = UInt8((v >> 24) & 0xFF)
+        }
+        putLE32(0xFEEDFACF, 0)
+        putLE32(1, 16)
+        putLE32(24, 20)
+        putLE32(0x2C, 32)
+        putLE32(24, 36)
+        putLE32(1, 48)
+        let execFile = tmp.appendingPathComponent("RealExec")
+        try machO.write(to: execFile)
+
+        let py = """
+        import zipfile
+        with zipfile.ZipFile(\(String(reflecting: decoyIPA)), "w") as z:
+            z.write(\(String(reflecting: decoyPlistFile.path)), "Payload/Decoy.app/Info.plist")
+        with zipfile.ZipFile(\(String(reflecting: targetIPA)), "w") as z:
+            z.write(\(String(reflecting: targetPlistFile.path)), "Payload/Real.app/Info.plist")
+            z.write(\(String(reflecting: execFile.path)), "Payload/Real.app/RealExec")
+        with zipfile.ZipFile(\(String(reflecting: symlinkIPA)), "w") as z:
+            zi = zipfile.ZipInfo("Payload/Evil.app/Info.plist")
+            zi.create_system = 3
+            zi.external_attr = 0o120777 << 16
+            z.writestr(zi, \(String(reflecting: secretTarget.path)))
+        """
+        let buildRes = try await ShellEngine.shared.run("/usr/bin/python3", args: ["-c", py])
+        XCTAssertEqual(buildRes.exitCode, 0)
+
+        let realInfo = await ShellEngine.shared.inspectIPA(path: targetIPA, checkDRM: true)
+        XCTAssertEqual(realInfo.name, "Настоящий Сбер")
+        XCTAssertEqual(realInfo.bundleId, "ru.sber.real")
+        XCTAssertEqual(realInfo.version, "15.10.0")
+        XCTAssertTrue(realInfo.isFairPlayEncrypted)
+
+        let symInfo = await ShellEngine.shared.inspectIPA(path: symlinkIPA, checkDRM: false)
+        XCTAssertNotEqual(symInfo.name, "УТЕЧКА ПО СИМЛИНКУ")
+        XCTAssertEqual(symInfo.bundleId, "")
+    }
+
+    func testZipEntryOversizedBombCap() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("koffi_bomb_\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        let bombIPA = tmp.appendingPathComponent("Bomb.ipa").path
+        let py = """
+        import zipfile
+        with zipfile.ZipFile(\(String(reflecting: bombIPA)), "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.writestr("Payload/Bomb.app/Info.plist", b"A" * (3 * 1024 * 1024))
+        """
+        let r = try await ShellEngine.shared.run("/usr/bin/python3", args: ["-c", py])
+        XCTAssertEqual(r.exitCode, 0)
+
+        // Лимит 512 КБ должен мгновенно прервать чтение 3 МБ записи и вернуть nil
+        let data = await ShellEngine.shared.extractZipEntryData(
+            safeArchivePath: bombIPA,
+            entry: "Payload/Bomb.app/Info.plist",
+            maxBytes: 512 * 1024
+        )
+        XCTAssertNil(data)
+    }
+
+    func testFat64AndStreamedIPAFatMachOFairPlayDetection() async throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("koffi_fat64_\(UUID().uuidString)")
+        try fm.createDirectory(at: tmp, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tmp) }
+
+        // Собираем 64-bit Fat Mach-O (FAT_CIGAM_64 = 0xCAFEBABF в big-endian), слайс на смещении 1.5 МБ
+        let sliceOffset: UInt64 = 1_536 * 1024
+        var binData = Data(count: Int(sliceOffset) + 128)
+        func writeBE32(_ val: UInt32, at off: Int) {
+            binData[off] = UInt8((val >> 24) & 0xFF)
+            binData[off + 1] = UInt8((val >> 16) & 0xFF)
+            binData[off + 2] = UInt8((val >> 8) & 0xFF)
+            binData[off + 3] = UInt8(val & 0xFF)
+        }
+        func writeBE64(_ val: UInt64, at off: Int) {
+            writeBE32(UInt32((val >> 32) & 0xFFFFFFFF), at: off)
+            writeBE32(UInt32(val & 0xFFFFFFFF), at: off + 4)
+        }
+        func writeLE32(_ val: UInt32, at off: Int) {
+            binData[off] = UInt8(val & 0xFF)
+            binData[off + 1] = UInt8((val >> 8) & 0xFF)
+            binData[off + 2] = UInt8((val >> 16) & 0xFF)
+            binData[off + 3] = UInt8((val >> 24) & 0xFF)
+        }
+
+        writeBE32(0xCAFEBABF, at: 0)
+        writeBE32(1, at: 4)
+        writeBE64(sliceOffset, at: 8 + 8)
+        writeBE64(128, at: 8 + 16)
+
+        let base = Int(sliceOffset)
+        writeLE32(0xFEEDFACF, at: base)
+        writeLE32(1, at: base + 16)
+        writeLE32(24, at: base + 20)
+        writeLE32(0x2C, at: base + 32)
+        writeLE32(24, at: base + 36)
+        writeLE32(1, at: base + 48)
+
+        let binURL = tmp.appendingPathComponent("AppBin")
+        try binData.write(to: binURL)
+        XCTAssertTrue(ShellEngine.isMachOFairPlayEncrypted(atPath: binURL.path))
+
+        // Проверяем также потоковую проверку того же Fat64 бинарника внутри .ipa (через unzip -p)
+        let plistURL = tmp.appendingPathComponent("Info.plist")
+        let plistData = try PropertyListSerialization.data(
+            fromPropertyList: ["CFBundleDisplayName": "Fat64App", "CFBundleIdentifier": "com.test.fat64", "CFBundleExecutable": "AppBin"],
+            format: .binary,
+            options: 0
+        )
+        try plistData.write(to: plistURL)
+        let ipaPath = tmp.appendingPathComponent("Fat64.ipa").path
+        let py = """
+        import zipfile
+        with zipfile.ZipFile(\(String(reflecting: ipaPath)), "w", compression=zipfile.ZIP_DEFLATED) as z:
+            z.write(\(String(reflecting: plistURL.path)), "Payload/Fat64App.app/Info.plist")
+            z.write(\(String(reflecting: binURL.path)), "Payload/Fat64App.app/AppBin")
+        """
+        let r = try await ShellEngine.shared.run("/usr/bin/python3", args: ["-c", py])
+        XCTAssertEqual(r.exitCode, 0)
+
+        let inspected = await ShellEngine.shared.inspectIPA(path: ipaPath, checkDRM: true)
+        XCTAssertTrue(inspected.isFairPlayEncrypted)
+    }
+
+    func testKeychainVaultStripsPlaintextPasswordAndEnforces0600Permissions() throws {
+        let rawJSON = """
+        {
+          "email": "user@example.com",
+          "password": "MySuperSecretApplePassword!123",
+          "password_token": "tok_abc_123",
+          "directory_services_id": "987654321",
+          "store_front": "143441"
+        }
+        """
+        let cleanData = KeychainVault.sanitizeCredentialJSONData(Data(rawJSON.utf8))
+        let cleanText = String(decoding: cleanData, as: UTF8.self)
+        XCTAssertFalse(cleanText.contains("MySuperSecretApplePassword"))
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: cleanData) as? [String: Any])
+        XCTAssertNil(parsed["password"])
+        XCTAssertEqual(parsed["password_token"] as? String, "tok_abc_123")
+        XCTAssertEqual(parsed["directory_services_id"] as? String, "987654321")
+
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("koffi_perm_\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let fileURL = tmpDir.appendingPathComponent("test.vault")
+        try KeychainVault.writeSecureAtomic(cleanData, to: fileURL)
+
+        let attrs = try FileManager.default.attributesOfItem(atPath: fileURL.path)
+        let perms = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+        XCTAssertEqual(perms & 0o777, 0o600)
+    }
+
+    @MainActor
+    func testExpandedLogSanitizationMasksSnakeCaseTokensAndJSONPasswords() {
+        let raw = #"{"password":"my \"quoted\" pass","password_token":"secret_tok_999"} --password=eq_secret -p=p12_secret --auth-code=654321 --keychain-passphrase kp_sec X-Apple-GS-Token: gstok_1 Set-Cookie: myacinfo=cookie_val"#
+        let clean = AppState.sanitizeLogLine(raw)
+        XCTAssertFalse(clean.contains("quoted"))
+        XCTAssertFalse(clean.contains("secret_tok_999"))
+        XCTAssertFalse(clean.contains("eq_secret"))
+        XCTAssertFalse(clean.contains("p12_secret"))
+        XCTAssertFalse(clean.contains("654321"))
+        XCTAssertFalse(clean.contains("kp_sec"))
+        XCTAssertFalse(clean.contains("gstok_1"))
+        XCTAssertFalse(clean.contains("cookie_val"))
+    }
+
+    func testResilientJSONExtractionIgnoresLogPrefixes() {
+        let noisyArray = """
+        2026-12-19 [WARNING] DeprecationWarning in [pymobiledevice3]
+        [INFO] Connecting to usbmuxd...
+        [
+          {"UniqueDeviceID": "00008110-001A2B3C4D5E6F00", "DeviceName": "iPhone"}
+        ]
+        """
+        let arr = AppState.extractJSONArray(from: noisyArray)
+        XCTAssertEqual(arr?.count, 1)
+        XCTAssertEqual(arr?.first?["UniqueDeviceID"] as? String, "00008110-001A2B3C4D5E6F00")
+
+        let noisyObject = """
+        [INFO] debug {init}
+        {"external_version_id":"864291042","version_string":"15.4.0","release_date":"2026-11-12"}
+        """
+        let meta = AppState.parseVersionMetaJSON(noisyObject)
+        XCTAssertEqual(meta?.displayVersion, "15.4.0")
+    }
+
+    func testOldDuplicateIPAsKeepsNewestSemanticVersionOverModifiedDate() {
+        let now = Date()
+        // Пользователь сначала скачал v15.10.0, а через 10 минут скачал старую v14.2.0
+        let newerVersionOlderFile = LocalIPAFile(
+            path: "/tmp/app_v15.ipa",
+            fileName: "app_v15.ipa",
+            appName: "Банк",
+            bundleId: "ru.bank.app",
+            version: "15.10.0",
+            minOS: "15.0",
+            fileSizeBytes: 100_000,
+            modifiedDate: now.addingTimeInterval(-600)
+        )
+        let olderVersionNewerFile = LocalIPAFile(
+            path: "/tmp/app_v14.ipa",
+            fileName: "app_v14.ipa",
+            appName: "Банк",
+            bundleId: "ru.bank.app",
+            version: "v14.2.0",
+            minOS: "15.0",
+            fileSizeBytes: 90_000,
+            modifiedDate: now
+        )
+        let dupes = AppState.findOldDuplicateIPAs(in: [olderVersionNewerFile, newerVersionOlderFile])
+        XCTAssertEqual(dupes.count, 1)
+        XCTAssertEqual(dupes.first?.path, "/tmp/app_v14.ipa")
+    }
+
+    func testSignedAppRecordHoursLeftDoesNotPrematurelyReportExpired() {
+        let now = Date()
+        let twentyHoursLeft = SignedAppRecord(
+            appName: "Demo",
+            ipaPath: "/tmp/demo.ipa",
+            accountEmail: "a@b.com",
+            isPaidDev: false,
+            signedAt: now,
+            expiresAt: now.addingTimeInterval(20 * 3600)
+        )
+        XCTAssertFalse(twentyHoursLeft.isExpired)
+        XCTAssertTrue(twentyHoursLeft.isExpiringSoon)
+        XCTAssertEqual(twentyHoursLeft.daysLeft, 1)
+        XCTAssertTrue(twentyHoursLeft.expirationStatusText.contains("ч."))
+        XCTAssertNotEqual(twentyHoursLeft.expirationStatusText, "Истекла")
+
+        let expired = SignedAppRecord(
+            appName: "Demo",
+            ipaPath: "/tmp/demo.ipa",
+            accountEmail: "a@b.com",
+            isPaidDev: false,
+            signedAt: now.addingTimeInterval(-8 * 86400),
+            expiresAt: now.addingTimeInterval(-60)
+        )
+        XCTAssertTrue(expired.isExpired)
+        XCTAssertEqual(expired.daysLeft, 0)
+        XCTAssertEqual(expired.expirationStatusText, "Истекла")
+    }
+
+    func testBrandDomainWordBoundaryAndDeviceUDIDValidation() {
+        XCTAssertNil(IconManager.officialBrandDomain(name: "iOS7 Classic", keywords: "com.demo.pass7"))
+        XCTAssertEqual(IconManager.officialBrandDomain(name: "S7 Airlines", keywords: "билеты"), "s7.ru")
+        XCTAssertEqual(IconManager.officialBrandDomain(name: "ВТБ Онлайн", keywords: ""), "vtb.ru")
+
+        XCTAssertTrue(CatalogParser.isValidDeviceUDID("00008110-001A2B3C4D5E6F00"))
+        XCTAssertTrue(CatalogParser.isValidDeviceUDID("abcdef0123456789abcdef0123456789abcdef01"))
+        XCTAssertFalse(CatalogParser.isValidDeviceUDID("-evil-flag"))
+        XCTAssertFalse(CatalogParser.isValidDeviceUDID("bad udid with spaces"))
+        XCTAssertFalse(CatalogParser.isValidDeviceUDID("short"))
+    }
+
+    func testShellEngineLineBufferCapsNewlinelessStream() async throws {
+        final class Counter: @unchecked Sendable {
+            private let lock = NSLock()
+            private(set) var emittedChunks = 0
+            func bump() { lock.withLock { emittedChunks += 1 } }
+        }
+        let counter = Counter()
+        // 200 КБ без единого перевода строки — LineBuffer обязан сбросить чанки по 64 КБ без роста памяти
+        let py = "import sys; sys.stdout.write('X' * 200000); sys.stdout.flush()"
+        let res = try await ShellEngine.shared.run("/usr/bin/python3", args: ["-c", py], timeout: .seconds(10)) { _ in
+            counter.bump()
+        }
+        XCTAssertEqual(res.exitCode, 0)
+        XCTAssertGreaterThanOrEqual(counter.emittedChunks, 3)
+    }
 }

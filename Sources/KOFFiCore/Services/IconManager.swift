@@ -145,20 +145,32 @@ public final class IconManager {
         }
     }
 
-    /// Строго O(1) чтение слота без каких-либо аллокаций/фильтров внутри SwiftUI View.body.
+    /// Строго O(1) чтение слота без каких-либо аллокаций/фильтров и без мутации уже наблюдаемых @Observable свойств внутри SwiftUI View.body.
     public func slot(for key: String) -> IconSlot {
         if let existing = slots[key] {
-            if existing.image == nil, let cached = memoryCache.object(forKey: key as NSString) {
-                existing.image = cached
-            }
             return existing
         }
         let s = IconSlot()
         if let cached = memoryCache.object(forKey: key as NSString) {
             s.image = cached
+            recordPopulatedSlotLRU(for: key)
         }
         slots[key] = s
         return s
+    }
+
+    private func recordPopulatedSlotLRU(for key: String) {
+        if let idx = populatedSlotOrder.firstIndex(of: key) {
+            populatedSlotOrder.remove(at: idx)
+        }
+        populatedSlotOrder.append(key)
+        while populatedSlotOrder.count > maxPopulatedSlots {
+            let evictedKey = populatedSlotOrder.removeFirst()
+            if evictedKey != key {
+                slots[evictedKey]?.image = nil
+                memoryCache.removeObject(forKey: evictedKey as NSString)
+            }
+        }
     }
 
     private nonisolated static func hashedFilename(for key: String) -> String {
@@ -267,6 +279,7 @@ public final class IconManager {
 
         if await diskIndex.contains(filename) {
             guard !Task.isCancelled, cacheGeneration == gen else { return }
+            if memoryCache.object(forKey: key as NSString) != nil || inFlightDisk.contains(key) { return }
             inFlightDisk.insert(key)
             let url = dir.appendingPathComponent(filename)
             let decoded = await decodeLimiter.withPermit {
@@ -284,7 +297,9 @@ public final class IconManager {
 
         try? await Task.sleep(for: .milliseconds(60))
         guard !Task.isCancelled, cacheGeneration == gen else { return }
-        guard !inFlightNetwork.contains(key), !attemptedNetworkKeys.contains(key) else { return }
+        guard memoryCache.object(forKey: key as NSString) == nil,
+              !inFlightNetwork.contains(key),
+              !attemptedNetworkKeys.contains(key) else { return }
         inFlightNetwork.insert(key)
         defer {
             if cacheGeneration == gen {
@@ -313,6 +328,7 @@ public final class IconManager {
 
         if await diskIndex.contains(filename) {
             guard !Task.isCancelled, cacheGeneration == gen else { return }
+            if memoryCache.object(forKey: cacheKey as NSString) != nil || inFlightDisk.contains(cacheKey) { return }
             inFlightDisk.insert(cacheKey)
             let url = dir.appendingPathComponent(filename)
             let decoded = await decodeLimiter.withPermit {
@@ -429,7 +445,7 @@ public final class IconManager {
                         }
                         if let domain = Self.officialBrandDomain(name: req.name, keywords: req.bundleId) {
                             for u in [
-                                "https://favicon.yandex.net/favicon/v2/https://\(domain)?size=120&stub=1",
+                                "https://favicon.yandex.net/favicon/v2/https://\(domain)?size=120&stub=0",
                                 "https://www.google.com/s2/favicons?domain=\(domain)&sz=128"
                             ] {
                                 if let imgData = await Self.fetchBytes(from: u),
@@ -595,7 +611,7 @@ public final class IconManager {
                 jobs.append(DownloadJob(
                     appId: app.id,
                     urls: [
-                        "https://favicon.yandex.net/favicon/v2/https://\(domain)?size=120&stub=1",
+                        "https://favicon.yandex.net/favicon/v2/https://\(domain)?size=120&stub=0",
                         "https://www.google.com/s2/favicons?domain=\(domain)&sz=128"
                     ],
                     isBrandFavicon: true
@@ -643,20 +659,14 @@ public final class IconManager {
         if let generation, generation != cacheGeneration { return }
         let cost = max(1024, Int(image.size.width * image.size.height * 4))
         memoryCache.setObject(image, forKey: key as NSString, cost: cost)
-        slot(for: key).image = image
-
-        if let idx = populatedSlotOrder.firstIndex(of: key) {
-            populatedSlotOrder.remove(at: idx)
+        if let existing = slots[key] {
+            existing.image = image
+        } else {
+            let s = IconSlot()
+            s.image = image
+            slots[key] = s
         }
-        populatedSlotOrder.append(key)
-
-        // Ограничиваем число сильных ссылок на NSImage (LRU), синхронно с NSCache.
-        while populatedSlotOrder.count > maxPopulatedSlots {
-            let evictedKey = populatedSlotOrder.removeFirst()
-            if evictedKey != key {
-                slots[evictedKey]?.image = nil
-            }
-        }
+        recordPopulatedSlotLRU(for: key)
     }
 
     // MARK: - Чистый CoreGraphics/ImageIO пре-рендер (100% вне главного потока, 0 ленивого декодинга)
@@ -718,8 +728,20 @@ public final class IconManager {
                 height: dh
             )
             ctx.draw(cgSrc, in: drawRect)
-        } else {
+        } else if cgSrc.width == cgSrc.height {
             ctx.draw(cgSrc, in: fullRect)
+        } else {
+            // Aspect-fill с центрированием для неквадратных обложек
+            let scale = max(CGFloat(side) / CGFloat(cgSrc.width), CGFloat(side) / CGFloat(cgSrc.height))
+            let dw = CGFloat(cgSrc.width) * scale
+            let dh = CGFloat(cgSrc.height) * scale
+            let drawRect = CGRect(
+                x: (CGFloat(side) - dw) / 2.0,
+                y: (CGFloat(side) - dh) / 2.0,
+                width: dw,
+                height: dh
+            )
+            ctx.draw(cgSrc, in: drawRect)
         }
 
         guard let rendered = ctx.makeImage() else { return nil }
@@ -764,63 +786,65 @@ public final class IconManager {
     public func extractAndCacheIcon(fromIPA ipaPath: String, cacheKey: String) async {
         let dir = cacheDir
         let idx = diskIndex
+        let gen = cacheGeneration
         let thumb: NSImage? = await Task.detached(priority: .utility) {
-            let tmp = FileManager.default.temporaryDirectory
-                .appendingPathComponent("koffi_icon_\(UUID().uuidString)")
-            defer { try? FileManager.default.removeItem(at: tmp) }
+            await ShellEngine.shared.withSafeUnzipArchivePath(for: ipaPath) { safeArchive in
+                do {
+                    let entries = try await ShellEngine.shared.listZipEntries(safeArchivePath: safeArchive, timeout: .seconds(20))
+                    guard !entries.isEmpty else { return nil }
 
-            do {
-                try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
-                let tmpRoot = tmp.standardizedFileURL.path + "/"
-                let list = try await ShellEngine.shared.run("/usr/bin/unzip", args: ["-Z1", ipaPath], timeout: .seconds(20))
-                let entries = list.stdout.split(separator: "\n").map(String.init)
-
-                if entries.contains("iTunesMetadata.plist") {
-                    _ = try? await ShellEngine.shared.run("/usr/bin/unzip", args: ["-qq", "-o", ipaPath, "iTunesMetadata.plist", "-d", tmp.path], timeout: .seconds(20))
-                    let plistURL = tmp.appendingPathComponent("iTunesMetadata.plist")
-                    if let plistData = try? Data(contentsOf: plistURL),
+                    if entries.contains("iTunesMetadata.plist"),
+                       let plistData = await ShellEngine.shared.extractZipEntryData(
+                           safeArchivePath: safeArchive,
+                           entry: "iTunesMetadata.plist",
+                           maxBytes: 8 * 1024 * 1024,
+                           timeout: .seconds(20)
+                       ),
                        let plist = try? PropertyListSerialization.propertyList(from: plistData, options: [], format: nil) as? [String: Any],
                        let rawUrl = (plist["softwareIcon57x57URL"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines),
                        !rawUrl.isEmpty {
-                        let httpsUrl = rawUrl.replacingOccurrences(of: "http://", with: "https://")
+                        let httpsUrl = rawUrl.hasPrefix("http://")
+                            ? ("https://" + rawUrl.dropFirst("http://".count))
+                            : rawUrl
                         if let imgData = await Self.fetchBytes(from: httpsUrl),
                            let rendered = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: cacheKey, isFavicon: false) {
                             await idx.insert(Self.hashedFilename(for: cacheKey))
                             return rendered
                         }
                     }
-                }
 
-                let iconCandidates = entries.filter { entry in
-                    guard !entry.contains("..") else { return false }
-                    let lower = entry.lowercased()
-                    return lower == "itunesartwork" ||
-                        (lower.hasPrefix("payload/") && lower.contains("appicon") && lower.hasSuffix(".png") && entry.split(separator: "/").count == 3)
-                }.sorted { a, b in
-                    let scoreA = (a.contains("60x60@3x") || a.contains("76x76@2x") || a.lowercased() == "itunesartwork") ? 2 : (a.contains("@3x") ? 1 : 0)
-                    let scoreB = (b.contains("60x60@3x") || b.contains("76x76@2x") || b.lowercased() == "itunesartwork") ? 2 : (b.contains("@3x") ? 1 : 0)
-                    return scoreA > scoreB
-                }
-
-                for candidate in iconCandidates {
-                    let escaped = ShellEngine.shared.escapeUnzipPattern(candidate)
-                    _ = try? await ShellEngine.shared.run("/usr/bin/unzip", args: ["-qq", "-o", ipaPath, escaped, "-d", tmp.path], timeout: .seconds(20))
-                    let extracted = tmp.appendingPathComponent(candidate).standardizedFileURL
-                    guard extracted.path.hasPrefix(tmpRoot) else { continue }
-                    if let imgData = try? Data(contentsOf: extracted),
-                       let rendered = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: cacheKey, isFavicon: false) {
-                        await idx.insert(Self.hashedFilename(for: cacheKey))
-                        return rendered
+                    let iconCandidates = entries.filter { entry in
+                        guard !entry.contains("..") else { return false }
+                        let lower = entry.lowercased()
+                        return lower == "itunesartwork" ||
+                            (lower.hasPrefix("payload/") && lower.contains("appicon") && lower.hasSuffix(".png") && entry.split(separator: "/").count == 3)
+                    }.sorted { a, b in
+                        let scoreA = (a.contains("60x60@3x") || a.contains("76x76@2x") || a.lowercased() == "itunesartwork") ? 2 : (a.contains("@3x") ? 1 : 0)
+                        let scoreB = (b.contains("60x60@3x") || b.contains("76x76@2x") || b.lowercased() == "itunesartwork") ? 2 : (b.contains("@3x") ? 1 : 0)
+                        return scoreA > scoreB
                     }
+
+                    for candidate in iconCandidates {
+                        if let imgData = await ShellEngine.shared.extractZipEntryData(
+                            safeArchivePath: safeArchive,
+                            entry: candidate,
+                            maxBytes: 16 * 1024 * 1024,
+                            timeout: .seconds(20)
+                        ),
+                        let rendered = Self.decodeDownscaleAndWriteToDisk(data: imgData, cacheDir: dir, key: cacheKey, isFavicon: false) {
+                            await idx.insert(Self.hashedFilename(for: cacheKey))
+                            return rendered
+                        }
+                    }
+                } catch {
+                    return nil
                 }
-            } catch {
                 return nil
             }
-            return nil
         }.value
 
         if let thumb {
-            publishInMemory(thumb, for: cacheKey)
+            publishInMemory(thumb, for: cacheKey, generation: gen)
         }
     }
 
@@ -880,10 +904,18 @@ public final class IconManager {
         ("самокат", "samokat.ru")
     ]
 
-    private nonisolated static func officialBrandDomain(name: String, keywords: String) -> String? {
+    internal nonisolated static func officialBrandDomain(name: String, keywords: String) -> String? {
         let haystack = (name + " " + keywords).lowercased()
+        let tokens: Set<String> = Set(
+            haystack.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+        )
         for rule in brandDomainRules {
-            if haystack.contains(rule.match) {
+            let trimmed = rule.match.trimmingCharacters(in: .whitespaces)
+            if trimmed.count <= 3 && !trimmed.contains(".") && !trimmed.contains("-") {
+                if tokens.contains(trimmed) {
+                    return rule.domain
+                }
+            } else if haystack.contains(rule.match) {
                 return rule.domain
             }
         }

@@ -14,10 +14,10 @@ extension AppState {
         return localIPAs.first(where: { $0.bundleId.lowercased() == bundleId.lowercased() })
     }
 
-    /// Возвращает более старые дубликаты для одного и того же Bundle ID (оставляя самый свежий файл).
-    public func oldDuplicateLocalIPAs() -> [LocalIPAFile] {
+    /// Возвращает более старые дубликаты для одного и того же Bundle ID (оставляя самую новую по семантической версии и дате сборку).
+    public nonisolated static func findOldDuplicateIPAs(in files: [LocalIPAFile]) -> [LocalIPAFile] {
         var groups: [String: [LocalIPAFile]] = [:]
-        for file in localIPAs {
+        for file in files {
             let key = file.bundleId.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
             guard !key.isEmpty else { continue }
             groups[key, default: []].append(file)
@@ -25,12 +25,24 @@ extension AppState {
         var duplicates: [LocalIPAFile] = []
         for (_, items) in groups where items.count > 1 {
             let sorted = items.sorted { a, b in
+                let aHasVer = !a.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                let bHasVer = !b.version.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                if aHasVer && bHasVer {
+                    if CatalogParser.isNewerVersion(a.version, than: b.version) { return true }
+                    if CatalogParser.isNewerVersion(b.version, than: a.version) { return false }
+                } else if aHasVer != bHasVer {
+                    return aHasVer
+                }
                 if a.modifiedDate != b.modifiedDate { return a.modifiedDate > b.modifiedDate }
-                return CatalogParser.isNewerVersion(a.version, than: b.version)
+                return a.path < b.path
             }
             duplicates.append(contentsOf: sorted.dropFirst())
         }
         return duplicates
+    }
+
+    public func oldDuplicateLocalIPAs() -> [LocalIPAFile] {
+        Self.findOldDuplicateIPAs(in: localIPAs)
     }
 
     public func trashOldDuplicateIPAs() {

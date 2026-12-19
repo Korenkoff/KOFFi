@@ -43,6 +43,27 @@ extension AppState {
                 byBundle[key] = (aid, meta)
             }
         }
+        // Дополняем более свежими версиями из сохранённого каталога (если они новее кэша availability)
+        for app in catalog {
+            for ed in app.editions where !ed.bundleId.isEmpty && !ed.version.isEmpty {
+                let key = ed.bundleId.lowercased()
+                let candidateMeta = AvailabilityMeta(
+                    isAvailable: ed.isAvailableInStore,
+                    iconUrl: app.iconUrl,
+                    version: ed.version,
+                    bundleId: ed.bundleId,
+                    fileSizeBytes: ed.fileSizeBytes,
+                    minOS: ed.minOS
+                )
+                if let existing = byBundle[key] {
+                    if CatalogParser.isNewerVersion(ed.version, than: existing.meta.version) {
+                        byBundle[key] = (ed.appId.isEmpty ? existing.appId : ed.appId, candidateMeta)
+                    }
+                } else {
+                    byBundle[key] = (ed.appId, candidateMeta)
+                }
+            }
+        }
         availabilityByBundleId = byBundle
         rebuildDeviceUpdatesIndex()
     }
@@ -62,7 +83,21 @@ extension AppState {
         deviceUpdatesByBundleId = map
     }
 
+    internal func rebuildOwnedCatalogAppIds() {
+        var owned = Set<String>()
+        for app in catalog {
+            let effectiveAccId = app.preferredAccountId ?? activeAccountId
+            if isAppOwnedInLibrary(app, accountId: effectiveAccId) {
+                owned.insert(app.id)
+            }
+        }
+        if ownedCatalogAppIds != owned {
+            ownedCatalogAppIds = owned
+        }
+    }
+
     internal func rebuildDisplayedCatalog() {
+        rebuildOwnedCatalogAppIds()
         displayedCatalog = filteredAndSortedCatalog(accountId: activeAccountId)
     }
 
@@ -173,14 +208,15 @@ extension AppState {
 
     private func fetchURLDataWithMirrors(_ urlStrings: [String], label: String) async -> Data? {
         let userAgent = "KOFFi/\(Self.appVersion)"
+        let maxBytes = 50 * 1024 * 1024
         for urlString in urlStrings {
-            guard let url = URL(string: urlString), (url.scheme == "https" || url.scheme == "http") else { continue }
+            guard let url = URL(string: urlString), url.scheme?.lowercased() == "https" else { continue }
             var req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 12)
             req.setValue(userAgent, forHTTPHeaderField: "User-Agent")
             do {
                 let (data, resp) = try await URLSession.shared.data(for: req)
                 if let http = resp as? HTTPURLResponse {
-                    if (200...299).contains(http.statusCode), !data.isEmpty {
+                    if (200...299).contains(http.statusCode), !data.isEmpty, data.count <= maxBytes {
                         return data
                     }
                     log("Сеть [\(label)] \(url.host ?? ""): HTTP \(http.statusCode)")
@@ -191,9 +227,10 @@ extension AppState {
         }
 
         for urlString in urlStrings.prefix(2) {
+            guard let url = URL(string: urlString), url.scheme?.lowercased() == "https" else { continue }
             if let res = try? await ShellEngine.shared.run(
                 "/usr/bin/curl",
-                args: ["-fsSL", "--connect-timeout", "8", "--max-time", "18", "-A", userAgent, urlString],
+                args: ["-fsSL", "--connect-timeout", "8", "--max-time", "18", "--max-filesize", "\(maxBytes)", "-A", userAgent, "--", urlString],
                 timeout: .seconds(22)
             ), res.exitCode == 0, !res.stdout.isEmpty {
                 return Data(res.stdout.utf8)
@@ -224,6 +261,9 @@ extension AppState {
         var loadedApps = built.apps
         if !built.availability.isEmpty {
             availabilityByAppId = built.availability
+            if let availData, !availData.isEmpty {
+                writeRawDataAsync(availData, filename: "availability_cache.json")
+            }
             rebuildAvailabilityIndices()
         }
         var usedOfflineBundle = false
@@ -323,7 +363,9 @@ extension AppState {
                 let dev = (item["sellerName"] as? String) ?? ""
                 let ver = (item["version"] as? String) ?? ""
                 let genre = (item["primaryGenreName"] as? String) ?? "Приложение"
-                let artStr = (item["artworkUrl100"] as? String) ?? (item["artworkUrl60"] as? String) ?? ""
+                let rawArt = (item["artworkUrl512"] as? String)
+                    ?? (item["artworkUrl100"] as? String)?.replacingOccurrences(of: "100x100bb", with: "256x256bb")
+                    ?? (item["artworkUrl60"] as? String) ?? ""
                 parsed.append(AppStoreSearchResult(
                     id: String(trackId),
                     name: name,
@@ -331,7 +373,7 @@ extension AppState {
                     developer: dev,
                     version: ver,
                     genre: genre,
-                    artworkURL: URL(string: artStr)
+                    artworkURL: URL(string: rawArt)
                 ))
             }
             if searchGeneration == myGen {

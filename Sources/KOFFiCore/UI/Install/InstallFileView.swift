@@ -111,9 +111,28 @@ struct InstallFileView: View {
                 .onDrop(of: [.fileURL], isTargeted: $isDropTargeted) { providers in
                     guard let provider = providers.first else { return false }
                     provider.loadItem(forTypeIdentifier: UTType.fileURL.identifier, options: nil) { item, _ in
-                        guard let url = extractDroppedFileURL(from: item),
-                              url.pathExtension.lowercased() == "ipa" else { return }
-                        Task { @MainActor in loadIPA(path: url.path) }
+                        guard let url = extractDroppedFileURL(from: item) else { return }
+                        Task { @MainActor in
+                            switch url.pathExtension.lowercased() {
+                            case "ipa":
+                                loadIPA(path: url.path)
+                            case "p12":
+                                p12Path = url.path
+                                mode = .certificateP12
+                                state.statusText = "Выбран сертификат: \(url.lastPathComponent)"
+                            case "mobileprovision":
+                                provisionPath = url.path
+                                mode = .certificateP12
+                                state.statusText = "Выбран профиль: \(url.lastPathComponent)"
+                            case "dylib":
+                                dylibPath = url.path
+                                showAdvancedSign = true
+                                mode = .certificateP12
+                                state.statusText = "Выбран твик: \(url.lastPathComponent)"
+                            default:
+                                state.statusText = "Поддерживается перетаскивание файлов .ipa, .p12, .mobileprovision и .dylib"
+                            }
+                        }
                     }
                     return true
                 }
@@ -277,7 +296,7 @@ struct InstallFileView: View {
                             HStack(spacing: 10) {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(rec.appName).font(.body.weight(.medium))
-                                    Text("\(rec.accountEmail) • \(rec.daysLeft == 0 ? "Истекла" : "Осталось \(rec.daysLeft) дн.")")
+                                    Text("\(rec.accountEmail) • \(rec.expirationStatusText)")
                                         .font(.caption)
                                         .foregroundStyle(rec.isExpiringSoon ? KoffiPalette.warningText : Color.secondary)
                                 }

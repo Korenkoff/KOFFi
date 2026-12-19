@@ -179,8 +179,7 @@ struct MyDeviceView: View {
                     Spacer()
                     Button {
                         Task {
-                            await state.refreshDevices()
-                            await state.loadDeviceDetails()
+                            await state.refreshDevices(forceReloadDetails: true)
                         }
                     } label: {
                         Label("Обновить", systemImage: "arrow.clockwise")

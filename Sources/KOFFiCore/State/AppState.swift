@@ -13,7 +13,7 @@ public enum LoginOutcome: Sendable {
 @Observable
 public final class AppState {
     public static var appVersion: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.26"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "2.27"
     }
 
     @ObservationIgnored private static let logTimeFormatter: DateFormatter = {
@@ -48,6 +48,7 @@ public final class AppState {
     }
     public var categories: [String] = ["Все"]
     public internal(set) var displayedCatalog: [CatalogApp] = []
+    public internal(set) var ownedCatalogAppIds: Set<String> = []
     public var devices: [ConnectedDevice] = []
     public var selectedDeviceUDID: String?
     public var signedRecords: [SignedAppRecord] = []
@@ -56,15 +57,21 @@ public final class AppState {
     public var accountLibraries: [String: [AccountLibraryItem]] = [:] {
         didSet {
             rebuildAccountLibraryIndices()
-            if !isInitializing && storeFilter == .ownedInLibrary {
-                rebuildDisplayedCatalog()
+            if !isInitializing {
+                rebuildOwnedCatalogAppIds()
+                if storeFilter == .ownedInLibrary {
+                    rebuildDisplayedCatalog()
+                }
             }
         }
     }
     public var ownershipCache: [String: Bool] = [:] {
         didSet {
-            if !isInitializing && storeFilter == .ownedInLibrary {
-                rebuildDisplayedCatalog()
+            if !isInitializing {
+                rebuildOwnedCatalogAppIds()
+                if storeFilter == .ownedInLibrary {
+                    rebuildDisplayedCatalog()
+                }
             }
         }
     }
@@ -199,11 +206,15 @@ public final class AppState {
     }
     @ObservationIgnored internal var pendingWorkQueue: [QueuedWorkItem] = []
     @ObservationIgnored internal var isProcessingOperationQueue = false
+    @ObservationIgnored internal var isLoggingInAccount = false
     @ObservationIgnored internal var isRefreshingDevices = false
+    @ObservationIgnored internal var needsReloadDeviceDetails = false
     @ObservationIgnored internal var needsRescanLibrary = false
     @ObservationIgnored internal var detailsAttemptedForUDID: String?
     @ObservationIgnored internal var localIPACache: [String: LocalIPAFile] = [:]
     @ObservationIgnored internal var searchGeneration: Int = 0
+    @ObservationIgnored internal var lastLogLineWasProgress = false
+    @ObservationIgnored internal var lastProgressLogUptimeNs: UInt64 = 0
 
     internal struct QueuedWorkItem {
         let id: UUID
@@ -265,6 +276,7 @@ public final class AppState {
         rebuildCategories()
         rebuildAvailabilityIndices()
         rebuildAccountLibraryIndices()
+        rebuildOwnedCatalogAppIds()
         rebuildDisplayedCatalog()
         isInitializing = false
         startDeviceMonitor()
@@ -289,7 +301,22 @@ public final class AppState {
         fallbackPollTask?.cancel()
         statusDismissTask?.cancel()
         currentOperationTask?.cancel()
+        ioQueue.sync {}
         KeychainVault.shared.clearActiveIpatoolSlotSync()
+    }
+
+    internal func syncBusyState() {
+        let nextBusy = isProcessingOperationQueue || isLoggingInAccount
+        if isBusy != nextBusy {
+            isBusy = nextBusy
+        }
+    }
+
+    internal func markAccountTokenMissing(accountId: UUID) {
+        if let idx = accounts.firstIndex(where: { $0.id == accountId }), accounts[idx].hasStoredToken {
+            accounts[idx].hasStoredToken = false
+            saveAccounts()
+        }
     }
 
     deinit {
@@ -315,16 +342,42 @@ public final class AppState {
 
     public func log(_ raw: String) {
         let sanitized = Self.sanitizeLogLine(raw)
+        lastLogLineWasProgress = false
         logs.append("[\(Self.logTimeFormatter.string(from: Date()))] \(sanitized)")
         if logs.count > 250 { logs.removeFirst(logs.count - 250) }
     }
 
+    /// Логирует поток вывода фоновых утилит, склеивая частые тики прогресса (`\r` 50+ раз/сек),
+    /// чтобы они не вытесняли важные диагностические записи и не перегружали `@MainActor`.
+    internal func logStreamLine(_ raw: String, isTransientProgress: Bool) {
+        if isTransientProgress {
+            let nowNs = DispatchTime.now().uptimeNanoseconds
+            if lastLogLineWasProgress && !logs.isEmpty && (nowNs &- lastProgressLogUptimeNs) < 120_000_000 {
+                return
+            }
+            lastProgressLogUptimeNs = nowNs
+            let sanitized = Self.sanitizeLogLine(raw)
+            let formatted = "[\(Self.logTimeFormatter.string(from: Date()))] \(sanitized)"
+            if lastLogLineWasProgress && !logs.isEmpty {
+                logs[logs.count - 1] = formatted
+            } else {
+                logs.append(formatted)
+                if logs.count > 250 { logs.removeFirst(logs.count - 250) }
+            }
+            lastLogLineWasProgress = true
+        } else {
+            log(raw)
+        }
+    }
+
     @ObservationIgnored private static let sanitizeRegexes: [(regex: NSRegularExpression, template: String)] = {
         let specs: [(String, NSRegularExpression.Options, String)] = [
-            (#"(--password\s+)(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
-            (#"(-p\s+)(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
-            (#"(--auth-code\s+|--code\s+)(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
-            (#"(passwordToken["']?\s*[:=]\s*["']?)([^"'\s,}]+)"#, [], "$1***"),
+            (#"(--password(?:\s+|=))(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
+            (#"((?:^|\s)-p(?:\s+|=))(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
+            (#"((?:--auth-code|--code|--keychain-passphrase)(?:\s+|=))(?:"[^"]*"|'[^']*'|\S+)"#, [], "$1***"),
+            (#"((?:passwordToken|password_token)["']?\s*[:=]\s*["']?)([^"'\s,}]+)"#, [], "$1***"),
+            (#"("password"\s*:\s*)"(?:\\.|[^"\\])*""#, [], #"$1"***""#),
+            (#"((?:X-Apple-GS-Token|X-Apple-I-MD|Set-Cookie|raw_cookie)["']?\s*[:=]\s*["']?)([^"'\r\n,}]+)"#, [.caseInsensitive], "$1***"),
             (#"(Authorization\s*:\s*Bearer\s+)(\S+)"#, [.caseInsensitive], "$1***")
         ]
         return specs.compactMap { pattern, opts, tpl in
@@ -334,10 +387,12 @@ public final class AppState {
     }()
 
     public static func sanitizeLogLine(_ raw: String) -> String {
+        let low = raw.lowercased()
         // Быстрая проверка: если нет типичных маркеров секретов, пропускаем regex целиком
-        guard raw.contains("--password") || raw.contains("-p ") || raw.contains("--auth-code")
-            || raw.contains("--code") || raw.contains("passwordToken")
-            || raw.localizedCaseInsensitiveContains("authorization") else {
+        guard low.contains("password") || raw.contains("-p ") || raw.contains("-p=")
+            || low.contains("auth-code") || low.contains("--code") || low.contains("passphrase")
+            || low.contains("authorization") || low.contains("x-apple-")
+            || low.contains("set-cookie") || low.contains("raw_cookie") else {
             return raw
         }
         var out = raw
@@ -348,18 +403,25 @@ public final class AppState {
         return out
     }
 
+    private func isStaleForeignBundledHelper(_ path: String) -> Bool {
+        guard !path.isEmpty, path.contains(".app/Contents/Helpers/") else { return false }
+        let currentHelpersPrefix = ShellEngine.shared.bundledHelpersPath + "/"
+        let standardized = URL(fileURLWithPath: path).standardizedFileURL.path
+        return !standardized.hasPrefix(currentHelpersPrefix)
+    }
+
     public func detectTools(forceReset: Bool = false) {
         let fm = FileManager.default
-        if forceReset || ipatoolPath.isEmpty || !fm.isExecutableFile(atPath: ipatoolPath) {
+        if forceReset || ipatoolPath.isEmpty || isStaleForeignBundledHelper(ipatoolPath) || !fm.isExecutableFile(atPath: ipatoolPath) {
             ipatoolPath = ShellEngine.shared.findBinary("ipatool")
         }
-        if forceReset || zsignPath.isEmpty || !fm.isExecutableFile(atPath: zsignPath) {
+        if forceReset || zsignPath.isEmpty || isStaleForeignBundledHelper(zsignPath) || !fm.isExecutableFile(atPath: zsignPath) {
             zsignPath = ShellEngine.shared.findBinary("zsign")
         }
-        if forceReset || pymobiledevice3Path.isEmpty || !fm.isExecutableFile(atPath: pymobiledevice3Path) {
+        if forceReset || pymobiledevice3Path.isEmpty || isStaleForeignBundledHelper(pymobiledevice3Path) || !fm.isExecutableFile(atPath: pymobiledevice3Path) {
             pymobiledevice3Path = ShellEngine.shared.findBinary("pymobiledevice3")
         }
-        if forceReset || sideloadCLIPath.isEmpty || !fm.isExecutableFile(atPath: sideloadCLIPath) {
+        if forceReset || sideloadCLIPath.isEmpty || isStaleForeignBundledHelper(sideloadCLIPath) || !fm.isExecutableFile(atPath: sideloadCLIPath) {
             let emload = ShellEngine.shared.findBinary("emload")
             let splice = ShellEngine.shared.findBinary("splice")
             sideloadCLIPath = !emload.isEmpty ? emload : splice
@@ -474,7 +536,14 @@ public final class AppState {
             }
         }
 
-        if let bundledAvail = loadBundledFile("availability.json") {
+        let cachedAvailURL = supportDir.appendingPathComponent("availability_cache.json")
+        if let cachedAvail = try? Data(contentsOf: cachedAvailURL), !cachedAvail.isEmpty {
+            let parsed = CatalogParser.parseAvailabilityJSON(cachedAvail)
+            if !parsed.isEmpty {
+                availabilityByAppId = parsed
+            }
+        }
+        if availabilityByAppId.isEmpty, let bundledAvail = loadBundledFile("availability.json") {
             availabilityByAppId = CatalogParser.parseAvailabilityJSON(bundledAvail)
         }
 
@@ -519,7 +588,14 @@ public final class AppState {
         let target = supportDir.appendingPathComponent(filename)
         ioQueue.async {
             guard let data = try? JSONEncoder().encode(value) else { return }
-            try? data.write(to: target, options: .atomic)
+            try? KeychainVault.writeSecureAtomic(data, to: target)
+        }
+    }
+
+    internal func writeRawDataAsync(_ data: Data, filename: String) {
+        let target = supportDir.appendingPathComponent(filename)
+        ioQueue.async {
+            try? KeychainVault.writeSecureAtomic(data, to: target)
         }
     }
 

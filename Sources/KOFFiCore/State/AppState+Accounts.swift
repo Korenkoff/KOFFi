@@ -156,6 +156,10 @@ extension AppState {
                 }
                 return (nil, [])
             }
+        } catch let err as NSError where err.domain == "KOFFi.Vault" && err.code == 404 {
+            markAccountTokenMissing(accountId: account.id)
+            log("Токен «\(account.label)» отсутствует в сейфе — требуется повторный вход")
+            return (nil, [])
         } catch {
             log("Ошибка проверки \(edition.appId): \(error.localizedDescription)")
             return (nil, [])
@@ -206,9 +210,7 @@ extension AppState {
     }
 
     public nonisolated static func parseVersionMetaJSON(_ raw: String) -> (displayVersion: String, releaseDate: String)? {
-        guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}"), start <= end,
-              let data = String(raw[start...end]).data(using: .utf8),
-              let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
+        guard let dict = extractJSONObject(from: raw) as? [String: Any] else {
             return nil
         }
         let verKeys = ["version_string", "bundle_short_version", "bundleShortVersionString", "displayVersion", "display_version", "version", "bundle_version"]
@@ -283,20 +285,34 @@ extension AppState {
     }
 
     public func addAndLoginAccount(label: String, email: String, password: String, region: String, authCode: String) async -> LoginOutcome {
-        guard !isBusy else { return .failed("Дождитесь завершения текущей операции.") }
+        guard !isLoggingInAccount && !isProcessingOperationQueue else {
+            return .failed("Дождитесь завершения текущей операции.")
+        }
+        if ipatoolPath.isEmpty || !FileManager.default.isExecutableFile(atPath: ipatoolPath) {
+            detectTools(forceReset: false)
+        }
         guard !ipatoolPath.isEmpty else { return .failed("Движок ipatool не найден.") }
-        isBusy = true
+        let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleanEmail.isEmpty, !cleanEmail.hasPrefix("-") else {
+            return .failed("Укажите корректный email Apple Account.")
+        }
+
+        isLoggingInAccount = true
+        syncBusyState()
         progressValue = nil
         progressDetail = ""
-        currentOperationTitle = "Вход в \(email)"
-        statusText = "Входим в \(email)..."
+        currentOperationTitle = "Вход в \(cleanEmail)"
+        statusText = "Входим в \(cleanEmail)..."
         defer {
-            isBusy = false
-            currentOperationTitle = ""
+            isLoggingInAccount = false
+            syncBusyState()
+            if !isProcessingOperationQueue {
+                currentOperationTitle = ""
+            }
         }
 
         let code = authCode.trimmingCharacters(in: .whitespacesAndNewlines)
-        var args = ["--non-interactive", "auth", "login", "--email", email, "--password", password]
+        var args = ["--non-interactive", "auth", "login", "--email", cleanEmail, "--password", password]
         if !code.isEmpty { args.append(contentsOf: ["--auth-code", code]) }
 
         do {
@@ -321,20 +337,23 @@ extension AppState {
                     return .failed("Проверьте email, пароль или код 2FA Apple Account.")
                 }
 
-                var profile = accounts.first(where: { $0.email.lowercased() == email.lowercased() })
-                    ?? AppleAccountProfile(label: label.isEmpty ? email : label, email: email, region: region)
-                profile.label = label.isEmpty ? profile.label : label
+                guard let tokenData = capturedToken, !tokenData.isEmpty else {
+                    statusText = "Не удалось сохранить токен сессии"
+                    return .failed("Вход выполнен, но токен сессии не получен (проверьте версию ipatool-rs).")
+                }
+
+                let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                var profile = accounts.first(where: { $0.email.lowercased() == cleanEmail.lowercased() })
+                    ?? AppleAccountProfile(label: trimmedLabel.isEmpty ? cleanEmail : trimmedLabel, email: cleanEmail, region: region)
+                profile.label = trimmedLabel.isEmpty ? profile.label : trimmedLabel
+                profile.email = cleanEmail
                 profile.region = region
                 profile.lastUsed = Date()
 
-                if let tokenData = capturedToken, !tokenData.isEmpty {
-                    try await KeychainVault.shared.saveCapturedToken(tokenData, for: profile.id)
-                    profile.hasStoredToken = true
-                    profile.keychainService = "ipatool-rs"
-                    profile.keychainAccount = "account"
-                } else {
-                    profile.hasStoredToken = false
-                }
+                try await KeychainVault.shared.saveCapturedToken(tokenData, for: profile.id)
+                profile.hasStoredToken = true
+                profile.keychainService = "ipatool-rs"
+                profile.keychainAccount = "account"
 
                 if let idx = accounts.firstIndex(where: { $0.id == profile.id }) {
                     accounts[idx] = profile
@@ -348,7 +367,7 @@ extension AppState {
             }
 
             return try await KeychainVault.shared.withExclusiveSlot {
-                await KeychainVault.shared.prepareSlotForLogin(email: email)
+                await KeychainVault.shared.prepareSlotForLogin(email: cleanEmail)
 
                 var res = try await ShellEngine.shared.run(ipatoolPath, args: args, timeout: .seconds(60)) { [weak self] line in
                     Task { @MainActor in self?.log(line) }
@@ -380,14 +399,20 @@ extension AppState {
                     return .failed("Проверьте email, пароль или код 2FA Apple Account.")
                 }
 
-                var profile = accounts.first(where: { $0.email.lowercased() == email.lowercased() })
-                    ?? AppleAccountProfile(label: label.isEmpty ? email : label, email: email, region: region)
-                profile.label = label.isEmpty ? profile.label : label
+                let trimmedLabel = label.trimmingCharacters(in: .whitespacesAndNewlines)
+                var profile = accounts.first(where: { $0.email.lowercased() == cleanEmail.lowercased() })
+                    ?? AppleAccountProfile(label: trimmedLabel.isEmpty ? cleanEmail : trimmedLabel, email: cleanEmail, region: region)
+                profile.label = trimmedLabel.isEmpty ? profile.label : trimmedLabel
+                profile.email = cleanEmail
                 profile.region = region
                 profile.lastUsed = Date()
 
-                let capture = try await KeychainVault.shared.captureActiveIpatoolSession(for: profile.id, email: email)
-                profile.hasStoredToken = capture.saved
+                let capture = try await KeychainVault.shared.captureActiveIpatoolSession(for: profile.id, email: cleanEmail)
+                guard capture.saved else {
+                    statusText = "Не удалось захватить токен сессии"
+                    return .failed("Вход выполнен, но токен сессии не удалось сохранить в сейф.")
+                }
+                profile.hasStoredToken = true
                 profile.keychainService = capture.service
                 profile.keychainAccount = capture.account
 
@@ -418,17 +443,15 @@ extension AppState {
             statusText = "Введите пароль для \(profile.email)"
             return
         }
-        if KeychainVault.shared.hasStoredSession(for: profile.id) {
+        let exists = await KeychainVault.shared.hasStoredSessionAsync(for: profile.id)
+        if exists {
             let changed = (activeAccountId != profile.id)
             activeAccountId = profile.id
             if changed {
                 statusText = "Выбран аккаунт «\(profile.label)»"
             }
         } else {
-            if let idx = accounts.firstIndex(where: { $0.id == profile.id }) {
-                accounts[idx].hasStoredToken = false
-                saveAccounts()
-            }
+            markAccountTokenMissing(accountId: profile.id)
             statusText = "Войдите в «\(profile.label)» заново — токен не найден в сейфе"
         }
     }

@@ -458,12 +458,29 @@ public struct SignedAppRecord: Identifiable, Codable, Hashable, Sendable {
     public var signedAt: Date
     public var expiresAt: Date
 
+    public var isExpired: Bool {
+        expiresAt.timeIntervalSinceNow <= 0
+    }
+
     public var daysLeft: Int {
-        max(0, Calendar.current.dateComponents([.day], from: Date(), to: expiresAt).day ?? 0)
+        let remaining = expiresAt.timeIntervalSinceNow
+        guard remaining > 0 else { return 0 }
+        return Int(ceil(remaining / 86_400.0))
     }
 
     public var isExpiringSoon: Bool {
-        daysLeft <= 2
+        expiresAt.timeIntervalSinceNow <= 2 * 86_400
+    }
+
+    public var expirationStatusText: String {
+        let remaining = expiresAt.timeIntervalSinceNow
+        guard remaining > 0 else { return "Истекла" }
+        if remaining < 86_400 {
+            let hours = max(1, Int(ceil(remaining / 3_600.0)))
+            return "Осталось \(hours) ч."
+        }
+        let days = Int(ceil(remaining / 86_400.0))
+        return "Осталось \(days) дн."
     }
 }
 

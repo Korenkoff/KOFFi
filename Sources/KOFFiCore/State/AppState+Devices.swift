@@ -27,20 +27,65 @@ extension AppState {
         }
     }
 
+    /// Извлекает JSON-объект даже если в начале/конце stdout попали служебные строки логов (например `[WARNING] ...` или `{debug}`).
     internal nonisolated static func extractJSONObject(from raw: String) -> Any? {
-        guard let start = raw.firstIndex(of: "{"), let end = raw.lastIndex(of: "}"), start <= end else { return nil }
-        guard let data = String(raw[start...end]).data(using: .utf8) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data)
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.first == "{", let data = trimmed.data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data), obj is [String: Any] {
+            return obj
+        }
+        guard let end = raw.lastIndex(of: "}") else { return nil }
+        var searchStart = raw.startIndex
+        while searchStart <= end, let openIdx = raw[searchStart...end].firstIndex(of: "{") {
+            let atLineStart: Bool = {
+                if openIdx == raw.startIndex { return true }
+                var idx = raw.index(before: openIdx)
+                while true {
+                    let ch = raw[idx]
+                    if ch == "\n" || ch == "\r" { return true }
+                    if ch != " " && ch != "\t" { return false }
+                    if idx == raw.startIndex { return true }
+                    idx = raw.index(before: idx)
+                }
+            }()
+            if atLineStart,
+               let data = String(raw[openIdx...end]).data(using: .utf8),
+               let obj = try? JSONSerialization.jsonObject(with: data), obj is [String: Any] {
+                return obj
+            }
+            searchStart = raw.index(after: openIdx)
+        }
+        if let firstOpen = raw.firstIndex(of: "{"), firstOpen <= end,
+           let data = String(raw[firstOpen...end]).data(using: .utf8),
+           let obj = try? JSONSerialization.jsonObject(with: data), obj is [String: Any] {
+            return obj
+        }
+        return nil
     }
 
+    /// Извлекает JSON-массив, устойчиво игнорируя префиксы вида `[INFO]` / `[WARNING]` перед реальным JSON.
     internal nonisolated static func extractJSONArray(from raw: String) -> [[String: Any]]? {
-        guard let start = raw.firstIndex(of: "["), let end = raw.lastIndex(of: "]"), start <= end else { return nil }
-        guard let data = String(raw[start...end]).data(using: .utf8) else { return nil }
-        return try? JSONSerialization.jsonObject(with: data) as? [[String: Any]]
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if trimmed.first == "[", let data = trimmed.data(using: .utf8),
+           let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+            return arr
+        }
+        guard let end = raw.lastIndex(of: "]") else { return nil }
+        var searchStart = raw.startIndex
+        while searchStart <= end, let openIdx = raw[searchStart...end].firstIndex(of: "[") {
+            if let data = String(raw[openIdx...end]).data(using: .utf8),
+               let arr = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] {
+                return arr
+            }
+            searchStart = raw.index(after: openIdx)
+        }
+        return nil
     }
 
     public func selectDevice(udid: String) {
-        guard selectedDeviceUDID != udid else { return }
+        guard CatalogParser.isValidDeviceUDID(udid), selectedDeviceUDID != udid else { return }
         selectedDeviceUDID = udid
         deviceStorage = nil
         deviceApps = []
@@ -48,8 +93,17 @@ extension AppState {
         Task { await loadDeviceDetails() }
     }
 
-    public func refreshDevices(silent: Bool = false) async {
-        guard !pymobiledevice3Path.isEmpty, !isRefreshingDevices else { return }
+    public func refreshDevices(silent: Bool = false, forceReloadDetails: Bool = false) async {
+        if pymobiledevice3Path.isEmpty || !FileManager.default.isExecutableFile(atPath: pymobiledevice3Path) {
+            detectTools(forceReset: false)
+        }
+        guard !pymobiledevice3Path.isEmpty else { return }
+        if isRefreshingDevices {
+            if forceReloadDetails {
+                needsReloadDeviceDetails = true
+            }
+            return
+        }
         isRefreshingDevices = true
         defer { isRefreshingDevices = false }
         do {
@@ -67,19 +121,20 @@ extension AppState {
             var byUDID: [String: ConnectedDevice] = [:]
             var order: [String] = []
             for item in array {
-                let udid = (item["UniqueDeviceID"] as? String) ?? (item["Identifier"] as? String) ?? ""
-                guard !udid.isEmpty else { continue }
+                let rawUDID = ((item["UniqueDeviceID"] as? String) ?? (item["Identifier"] as? String) ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                guard CatalogParser.isValidDeviceUDID(rawUDID) else { continue }
                 let name = (item["DeviceName"] as? String) ?? (item["ProductType"] as? String) ?? "iPhone"
                 let conn = (item["ConnectionType"] as? String) ?? "USB"
                 let ver = (item["ProductVersion"] as? String) ?? "iOS"
-                let dev = ConnectedDevice(udid: udid, name: name, connectionType: conn, iosVersion: ver)
-                if let existing = byUDID[udid] {
+                let dev = ConnectedDevice(udid: rawUDID, name: name, connectionType: conn, iosVersion: ver)
+                if let existing = byUDID[rawUDID] {
                     if existing.connectionType.lowercased() != "usb" && conn.lowercased() == "usb" {
-                        byUDID[udid] = dev
+                        byUDID[rawUDID] = dev
                     }
                 } else {
-                    byUDID[udid] = dev
-                    order.append(udid)
+                    byUDID[rawUDID] = dev
+                    order.append(rawUDID)
                 }
             }
             let found = order.compactMap { byUDID[$0] }
@@ -88,7 +143,8 @@ extension AppState {
                 selectedDeviceUDID = found.first?.udid
             }
             if let currentUDID = selectedDeviceUDID {
-                if detailsAttemptedForUDID != currentUDID || (deviceApps.isEmpty && deviceStorage == nil) {
+                if forceReloadDetails || needsReloadDeviceDetails || detailsAttemptedForUDID != currentUDID || (deviceApps.isEmpty && deviceStorage == nil) {
+                    needsReloadDeviceDetails = false
                     await loadDeviceDetails()
                 }
             } else {
@@ -102,8 +158,14 @@ extension AppState {
     }
 
     public func loadDeviceDetails() async {
-        guard !isLoadingDeviceInfo else { return }
-        guard !pymobiledevice3Path.isEmpty, let udid = selectedDeviceUDID else {
+        if isLoadingDeviceInfo {
+            needsReloadDeviceDetails = true
+            return
+        }
+        if pymobiledevice3Path.isEmpty || !FileManager.default.isExecutableFile(atPath: pymobiledevice3Path) {
+            detectTools(forceReset: false)
+        }
+        guard !pymobiledevice3Path.isEmpty, let initialUDID = selectedDeviceUDID, CatalogParser.isValidDeviceUDID(initialUDID) else {
             deviceStorage = nil
             deviceApps = []
             return
@@ -111,110 +173,129 @@ extension AppState {
         isLoadingDeviceInfo = true
         defer { isLoadingDeviceInfo = false }
 
-        var loadedStorage: DeviceStorageInfo?
-        if let diskRes = try? await ShellEngine.shared.run(
-            pymobiledevice3Path,
-            args: ["lockdown", "info", "--udid", udid, "-d", "com.apple.disk_usage"],
-            timeout: .seconds(15)
-        ) {
-            let stdout = diskRes.stdout
-            loadedStorage = await Task.detached(priority: .userInitiated) {
-                guard let dict = AppState.extractJSONObject(from: stdout) as? [String: Any] else { return nil }
-                let total = (dict["TotalDiskCapacity"] as? NSNumber)?.int64Value
-                    ?? (dict["TotalDataCapacity"] as? NSNumber)?.int64Value ?? 0
-                let avail = (dict["TotalDataAvailable"] as? NSNumber)?.int64Value
-                    ?? (dict["AmountDataAvailable"] as? NSNumber)?.int64Value ?? 0
-                return total > 0 ? DeviceStorageInfo(totalBytes: total, availableBytes: avail) : nil
-            }.value
-        }
-        guard selectedDeviceUDID == udid else { return }
-        if let loadedStorage {
-            deviceStorage = loadedStorage
-        }
+        repeat {
+            needsReloadDeviceDetails = false
+            guard let udid = selectedDeviceUDID, CatalogParser.isValidDeviceUDID(udid) else {
+                deviceStorage = nil
+                deviceApps = []
+                return
+            }
 
-        var appsRes = try? await ShellEngine.shared.run(
-            pymobiledevice3Path,
-            args: ["apps", "list", "--udid", udid, "--type", "User"],
-            timeout: .seconds(25)
-        )
-        if appsRes == nil || appsRes?.exitCode != 0 {
-            appsRes = try? await ShellEngine.shared.run(
+            var loadedStorage: DeviceStorageInfo?
+            if let diskRes = try? await ShellEngine.shared.run(
                 pymobiledevice3Path,
-                args: ["apps", "list", "--udid", udid],
+                args: ["lockdown", "info", "--udid", udid, "-d", "com.apple.disk_usage"],
+                timeout: .seconds(15)
+            ) {
+                let stdout = diskRes.stdout
+                loadedStorage = await Task.detached(priority: .userInitiated) {
+                    guard let dict = AppState.extractJSONObject(from: stdout) as? [String: Any] else { return nil }
+                    let total = (dict["TotalDiskCapacity"] as? NSNumber)?.int64Value
+                        ?? (dict["TotalDataCapacity"] as? NSNumber)?.int64Value ?? 0
+                    let avail = (dict["TotalDataAvailable"] as? NSNumber)?.int64Value
+                        ?? (dict["AmountDataAvailable"] as? NSNumber)?.int64Value ?? 0
+                    return total > 0 ? DeviceStorageInfo(totalBytes: total, availableBytes: avail) : nil
+                }.value
+            }
+            guard selectedDeviceUDID == udid else { continue }
+            if let loadedStorage {
+                deviceStorage = loadedStorage
+            }
+
+            var appsRes = try? await ShellEngine.shared.run(
+                pymobiledevice3Path,
+                args: ["apps", "list", "--udid", udid, "--type", "User"],
                 timeout: .seconds(25)
             )
-        }
-        guard selectedDeviceUDID == udid else { return }
-
-        if let out = appsRes?.stdout, !out.isEmpty {
-            // Парсим потенциально многомегабайтный JSON со списком приложений строго вне главного потока
-            var bundleToAppId: [String: String] = [:]
-            bundleToAppId.reserveCapacity(availabilityByBundleId.count + catalog.count)
-            for (k, entry) in availabilityByBundleId {
-                bundleToAppId[k] = entry.appId
+            if appsRes == nil || appsRes?.exitCode != 0 {
+                appsRes = try? await ShellEngine.shared.run(
+                    pymobiledevice3Path,
+                    args: ["apps", "list", "--udid", udid],
+                    timeout: .seconds(25)
+                )
             }
-            for app in catalog {
-                for ed in app.editions where !ed.bundleId.isEmpty && !ed.appId.isEmpty {
-                    let key = ed.bundleId.lowercased()
-                    if bundleToAppId[key] == nil {
-                        bundleToAppId[key] = ed.appId
+            guard selectedDeviceUDID == udid else { continue }
+
+            if let out = appsRes?.stdout, !out.isEmpty {
+                // Парсим потенциально многомегабайтный JSON со списком приложений строго вне главного потока
+                var bundleToAppId: [String: String] = [:]
+                bundleToAppId.reserveCapacity(availabilityByBundleId.count + catalog.count)
+                for (k, entry) in availabilityByBundleId {
+                    bundleToAppId[k] = entry.appId
+                }
+                for app in catalog {
+                    for ed in app.editions where !ed.bundleId.isEmpty && !ed.appId.isEmpty {
+                        let key = ed.bundleId.lowercased()
+                        if bundleToAppId[key] == nil {
+                            bundleToAppId[key] = ed.appId
+                        }
                     }
                 }
-            }
-            let lookupMap = bundleToAppId
-            let parsedApps: [DeviceInstalledApp]? = await Task.detached(priority: .userInitiated) {
-                guard let dict = AppState.extractJSONObject(from: out) as? [String: Any] else { return nil }
-                var parsed: [DeviceInstalledApp] = []
-                parsed.reserveCapacity(dict.count)
-                for (bundleId, val) in dict {
-                    guard let info = val as? [String: Any] else { continue }
-                    if let appType = info["ApplicationType"] as? String, appType.lowercased() == "system" {
-                        continue
-                    }
-                    let name = (info["CFBundleDisplayName"] as? String)
-                        ?? (info["CFBundleName"] as? String)
-                        ?? bundleId
-                    let ver = (info["CFBundleShortVersionString"] as? String) ?? ""
+                let lookupMap = bundleToAppId
+                let parsedApps: [DeviceInstalledApp]? = await Task.detached(priority: .userInitiated) {
+                    guard let dict = AppState.extractJSONObject(from: out) as? [String: Any] else { return nil }
+                    var parsed: [DeviceInstalledApp] = []
+                    parsed.reserveCapacity(dict.count)
+                    for (bundleId, val) in dict {
+                        guard CatalogParser.isValidBundleId(bundleId),
+                              let info = val as? [String: Any] else { continue }
+                        if let appType = info["ApplicationType"] as? String, appType.lowercased() == "system" {
+                            continue
+                        }
+                        let name = (info["CFBundleDisplayName"] as? String)
+                            ?? (info["CFBundleName"] as? String)
+                            ?? bundleId
+                        let ver = (info["CFBundleShortVersionString"] as? String) ?? ""
 
-                    var appId = ""
-                    var extVerId = ""
-                    var appleEmail = ""
+                        var appId = ""
+                        var extVerId = ""
+                        var appleEmail = ""
 
-                    if let meta = info["iTunesMetadata"] as? [String: Any] {
-                        if let n = meta["itemId"] as? NSNumber { appId = String(n.int64Value) }
-                        if let n = meta["softwareVersionExternalIdentifier"] as? NSNumber { extVerId = String(n.int64Value) }
-                        if let e = meta["appleId"] as? String { appleEmail = e }
-                    }
-                    if appId.isEmpty {
-                        appId = lookupMap[bundleId.lowercased()] ?? ""
-                    }
+                        if let meta = info["iTunesMetadata"] as? [String: Any] {
+                            if let n = meta["itemId"] as? NSNumber { appId = String(n.int64Value) }
+                            if let n = meta["softwareVersionExternalIdentifier"] as? NSNumber { extVerId = String(n.int64Value) }
+                            if let e = meta["appleId"] as? String { appleEmail = e }
+                        }
+                        if appId.isEmpty {
+                            appId = lookupMap[bundleId.lowercased()] ?? ""
+                        }
 
-                    parsed.append(DeviceInstalledApp(
-                        name: name,
-                        bundleId: bundleId,
-                        version: ver,
-                        appId: appId,
-                        externalVersionId: extVerId,
-                        appleAccountEmail: appleEmail
-                    ))
+                        parsed.append(DeviceInstalledApp(
+                            name: name,
+                            bundleId: bundleId,
+                            version: ver,
+                            appId: appId,
+                            externalVersionId: extVerId,
+                            appleAccountEmail: appleEmail
+                        ))
+                    }
+                    return parsed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+                }.value
+
+                guard selectedDeviceUDID == udid else { continue }
+                if let parsedApps {
+                    deviceApps = parsedApps
                 }
-                return parsed.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-            }.value
-
-            guard selectedDeviceUDID == udid else { return }
-            if let parsedApps {
-                deviceApps = parsedApps
             }
-        }
-        if deviceStorage != nil || !deviceApps.isEmpty {
-            detailsAttemptedForUDID = udid
-        }
+            if deviceStorage != nil || !deviceApps.isEmpty {
+                detailsAttemptedForUDID = udid
+            }
+        } while needsReloadDeviceDetails
     }
 
     /// Удаляет установленное приложение с выбранного iPhone через pymobiledevice3 apps uninstall.
     public func uninstallDeviceApp(_ devApp: DeviceInstalledApp) {
-        guard !pymobiledevice3Path.isEmpty, let udid = selectedDeviceUDID else {
+        if pymobiledevice3Path.isEmpty || !FileManager.default.isExecutableFile(atPath: pymobiledevice3Path) {
+            detectTools(forceReset: false)
+        }
+        guard !pymobiledevice3Path.isEmpty,
+              let udid = selectedDeviceUDID,
+              CatalogParser.isValidDeviceUDID(udid) else {
             statusText = "Подключите iPhone кабелем к Mac"
+            return
+        }
+        guard CatalogParser.isValidBundleId(devApp.bundleId) else {
+            statusText = "Некорректный Bundle ID приложения"
             return
         }
         let targetName = devices.first(where: { $0.udid == udid })?.name ?? "iPhone"
@@ -224,7 +305,7 @@ extension AppState {
             do {
                 let res = try await ShellEngine.shared.run(
                     self.pymobiledevice3Path,
-                    args: ["apps", "uninstall", "--udid", udid, devApp.bundleId],
+                    args: ["apps", "uninstall", "--udid", udid, "--", devApp.bundleId],
                     timeout: .seconds(45)
                 ) { [weak self] line in
                     Task { @MainActor in self?.log(line) }
@@ -268,7 +349,9 @@ extension AppState {
         targetDeviceUDID: String?,
         useExactInstalledVersion: Bool
     ) async {
-        if !useExactInstalledVersion, let existing = existingLocalIPA(forBundleId: devApp.bundleId) {
+        if !useExactInstalledVersion,
+           let existing = existingLocalIPA(forBundleId: devApp.bundleId),
+           FileManager.default.fileExists(atPath: existing.path) {
             let localIsOutdated: Bool = {
                 if let upd = availableUpdate(for: devApp),
                    CatalogParser.isNewerVersion(upd.latestVersion, than: existing.version) {
@@ -331,6 +414,10 @@ extension AppState {
             }
         } catch is CancellationError {
             statusText = "Выгрузка «\(devApp.name)» отменена"
+            return
+        } catch let err as NSError where err.domain == "KOFFi.Vault" && err.code == 404 {
+            markAccountTokenMissing(accountId: acc.id)
+            statusText = "Токен «\(acc.label)» не найден — войдите в аккаунт заново"
             return
         } catch {
             statusText = "Не удалось активировать аккаунт «\(acc.label)»"

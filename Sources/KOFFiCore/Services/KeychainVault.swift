@@ -1,6 +1,7 @@
 import Foundation
 import CryptoKit
 import IOKit
+import Darwin
 
 public final class KeychainVault: @unchecked Sendable {
     public static let shared = KeychainVault()
@@ -22,15 +23,76 @@ public final class KeychainVault: @unchecked Sendable {
         let fm = FileManager.default
         let base = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
             ?? fm.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support", isDirectory: true)
-        let dir = base.appendingPathComponent("KOFFi/Vault", isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
+        let rootKoffiDir = base.appendingPathComponent("KOFFi", isDirectory: true)
+        try? fm.createDirectory(at: rootKoffiDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rootKoffiDir.path)
+
+        let dir = rootKoffiDir.appendingPathComponent("Vault", isDirectory: true)
+        try? fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir.path)
         self.vaultDir = dir
         self.sessionsRootDir = dir.appendingPathComponent(".sessions", isDirectory: true)
     }
 
     private func vaultFileURL(for accountId: UUID) -> URL {
         vaultDir.appendingPathComponent("\(accountId.uuidString).vault")
+    }
+
+    // MARK: - Атомарная запись файлов с правами 0600 с момента создания inode
+
+    internal static func writeSecureAtomic(_ data: Data, to dest: URL) throws {
+        let fm = FileManager.default
+        let dir = dest.deletingLastPathComponent()
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+
+        let tmpURL = dir.appendingPathComponent(".\(dest.lastPathComponent).tmp.\(UUID().uuidString)")
+        let fd = Darwin.open(tmpURL.path, O_CREAT | O_WRONLY | O_EXCL, mode_t(0o600))
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno), userInfo: [NSLocalizedDescriptionKey: "Не удалось создать защищённый файл"])
+        }
+
+        do {
+            try data.withUnsafeBytes { rawBuf in
+                guard let base = rawBuf.baseAddress, rawBuf.count > 0 else { return }
+                var writtenTotal = 0
+                while writtenTotal < rawBuf.count {
+                    let n = Darwin.write(fd, base.advanced(by: writtenTotal), rawBuf.count - writtenTotal)
+                    if n < 0 {
+                        if errno == EINTR { continue }
+                        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+                    }
+                    writtenTotal += n
+                }
+            }
+            _ = Darwin.fchmod(fd, mode_t(0o600))
+            _ = Darwin.fsync(fd)
+            _ = Darwin.close(fd)
+        } catch {
+            _ = Darwin.close(fd)
+            try? fm.removeItem(at: tmpURL)
+            throw error
+        }
+
+        if Darwin.rename(tmpURL.path, dest.path) != 0 {
+            let errCode = Int(errno)
+            try? fm.removeItem(at: tmpURL)
+            throw NSError(domain: NSPOSIXErrorDomain, code: errCode, userInfo: [NSLocalizedDescriptionKey: "Не удалось сохранить защищённый файл"])
+        }
+    }
+
+    /// Удаляет открытый пароль ("password") из JSON-сессии ipatool-rs, оставляя только сессионные токены (password_token, DSID, cookies).
+    internal static func sanitizeCredentialJSONData(_ rawData: Data) -> Data {
+        guard !rawData.isEmpty,
+              let obj = try? JSONSerialization.jsonObject(with: rawData),
+              var dict = obj as? [String: Any] else {
+            return rawData
+        }
+        guard dict.keys.contains("password") else { return rawData }
+        dict.removeValue(forKey: "password")
+        if let clean = try? JSONSerialization.data(withJSONObject: dict, options: [.sortedKeys]) {
+            return clean
+        }
+        return rawData
     }
 
     // MARK: - Локальное шифрование AES-GCM с привязкой к Mac
@@ -47,47 +109,47 @@ public final class KeychainVault: @unchecked Sendable {
     }
 
     private func deriveVaultKey() throws -> SymmetricKey {
-        if let existingKey = lock.withLock({ cachedVaultKey }) {
-            return existingKey
-        }
-
-        let saltURL = vaultDir.appendingPathComponent(".salt")
-        let fm = FileManager.default
-        let salt: Data
-        if let existing = try? Data(contentsOf: saltURL), existing.count == 32 {
-            salt = existing
-        } else {
-            var bytes = [UInt8](repeating: 0, count: 32)
-            let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
-            guard status == errSecSuccess else {
-                throw NSError(domain: "KOFFi.Vault", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Не удалось сгенерировать ключ сейфа"])
+        try lock.withLock {
+            if let existingKey = cachedVaultKey {
+                return existingKey
             }
-            let generated = Data(bytes)
-            try generated.write(to: saltURL, options: .atomic)
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: saltURL.path)
-            salt = generated
-        }
 
-        let seed = Data("\(hardwareMachineUUID())::\(NSUserName())::com.korenkoff.koffi.v2".utf8)
-        let derived = HKDF<SHA256>.deriveKey(
-            inputKeyMaterial: SymmetricKey(data: seed),
-            salt: salt,
-            info: Data("koffi-local-vault-aes-gcm".utf8),
-            outputByteCount: 32
-        )
-        lock.withLock { cachedVaultKey = derived }
-        return derived
+            let saltURL = vaultDir.appendingPathComponent(".salt")
+            let salt: Data
+            if let existing = try? Data(contentsOf: saltURL), existing.count == 32 {
+                salt = existing
+            } else {
+                var bytes = [UInt8](repeating: 0, count: 32)
+                let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+                guard status == errSecSuccess else {
+                    throw NSError(domain: "KOFFi.Vault", code: Int(status), userInfo: [NSLocalizedDescriptionKey: "Не удалось сгенерировать ключ сейфа"])
+                }
+                let generated = Data(bytes)
+                try Self.writeSecureAtomic(generated, to: saltURL)
+                salt = generated
+            }
+
+            let seed = Data("\(hardwareMachineUUID())::\(NSUserName())::com.korenkoff.koffi.v2".utf8)
+            let derived = HKDF<SHA256>.deriveKey(
+                inputKeyMaterial: SymmetricKey(data: seed),
+                salt: salt,
+                info: Data("koffi-local-vault-aes-gcm".utf8),
+                outputByteCount: 32
+            )
+            cachedVaultKey = derived
+            return derived
+        }
     }
 
     private func writeToLocalVault(_ tokenData: Data, for accountId: UUID) throws {
+        let sanitized = Self.sanitizeCredentialJSONData(tokenData)
         let key = try deriveVaultKey()
-        let sealed = try AES.GCM.seal(tokenData, using: key)
+        let sealed = try AES.GCM.seal(sanitized, using: key)
         guard let combined = sealed.combined else {
             throw NSError(domain: "KOFFi.Vault", code: 2, userInfo: [NSLocalizedDescriptionKey: "Ошибка шифрования токена"])
         }
         let dest = vaultFileURL(for: accountId)
-        try combined.write(to: dest, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: dest.path)
+        try Self.writeSecureAtomic(combined, to: dest)
     }
 
     private func readFromLocalVault(for accountId: UUID) -> Data? {
@@ -99,7 +161,7 @@ public final class KeychainVault: @unchecked Sendable {
               !plain.isEmpty else {
             return nil
         }
-        return plain
+        return Self.sanitizeCredentialJSONData(plain)
     }
 
     // MARK: - Работа с /usr/bin/security
@@ -169,12 +231,13 @@ public final class KeychainVault: @unchecked Sendable {
         }
 
         proc.waitUntilExit()
-        group.wait()
+        _ = group.wait(timeout: .now() + 2.0)
 
+        let (capturedOut, capturedErr) = ioLock.withLock { (outData, errData) }
         return (
             proc.terminationStatus,
-            String(decoding: outData, as: UTF8.self),
-            String(decoding: errData, as: UTF8.self)
+            String(decoding: capturedOut, as: UTF8.self),
+            String(decoding: capturedErr, as: UTF8.self)
         )
     }
 
@@ -203,8 +266,10 @@ public final class KeychainVault: @unchecked Sendable {
         return Data(trimmed.utf8)
     }
 
+    private static let acctAttrRegex = try? NSRegularExpression(pattern: #""acct"<blob>="([^"]+)""#)
+
     private func parseAccountAttr(from metadataOutput: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: #""acct"<blob>="([^"]+)""#),
+        guard let regex = Self.acctAttrRegex,
               let match = regex.firstMatch(in: metadataOutput, range: NSRange(metadataOutput.startIndex..., in: metadataOutput)),
               let range = Range(match.range(at: 1), in: metadataOutput) else {
             return nil
@@ -225,7 +290,7 @@ public final class KeychainVault: @unchecked Sendable {
         if (try? writeToLocalVault(data, for: accountId)) != nil {
             _ = runSecurity(args: ["delete-generic-password", "-s", legacyVaultService, "-a", accountId.uuidString])
         }
-        return data
+        return Self.sanitizeCredentialJSONData(data)
     }
 
     private func deleteAllKeychainItems(service: String) {
@@ -235,21 +300,39 @@ public final class KeychainVault: @unchecked Sendable {
         }
     }
 
-    // MARK: - Изолированные файловые сессии для ipatool >= 0.3.0 (без системных окон Keychain)
+    // MARK: - Изолированные файловые сессии для ipatool-rs >= 0.3.0 (без системных окон Keychain)
+
+    private static let fileStoreMarker = Data("IPATOOL_CREDENTIAL_STORE".utf8)
 
     func supportsFileCredentialStore(ipatoolPath: String) async -> Bool {
         guard !ipatoolPath.isEmpty else { return false }
-        if let cached = lock.withLock({ fileStoreSupportCache[ipatoolPath] }) {
+        let mtime = (try? FileManager.default.attributesOfItem(atPath: ipatoolPath)[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0
+        let cacheKey = "\(ipatoolPath)::\(Int64(mtime))"
+        if let cached = lock.withLock({ fileStoreSupportCache[cacheKey] }) {
             return cached
         }
+
+        // Быстрая и 100% точная проверка бинарника: отличает ipatool-rs >= 0.3.0 от Go-версии majd/ipatool 2.x без лишнего спавна процессов.
+        let binaryCheck: Bool? = await Task.detached(priority: .userInitiated) {
+            let url = URL(fileURLWithPath: ipatoolPath)
+            guard let mapped = try? Data(contentsOf: url, options: [.mappedIfSafe]), !mapped.isEmpty else {
+                return nil
+            }
+            return mapped.firstRange(of: Self.fileStoreMarker) != nil
+        }.value
+
         let supported: Bool
-        if let res = try? await ShellEngine.shared.run(ipatoolPath, args: ["--version"], timeout: .seconds(5)),
-           res.exitCode == 0 {
+        if let binaryCheck {
+            supported = binaryCheck
+        } else if let res = try? await ShellEngine.shared.run(ipatoolPath, args: ["--version"], timeout: .seconds(5)),
+                  res.exitCode == 0 {
             let text = res.stdout + " " + res.stderr
             if let range = text.range(of: #"(\d+)\.(\d+)"#, options: .regularExpression) {
                 let parts = text[range].split(separator: ".").compactMap { Int($0) }
-                if parts.count >= 2 {
-                    supported = parts[0] > 0 || parts[1] >= 3
+                // ipatool-rs имеет версии 0.3+ / 1.x; дополнительно проверяем наличие подкоманды `version`
+                if parts.count >= 2 && (parts[0] == 0 ? parts[1] >= 3 : true),
+                   let helpRes = try? await ShellEngine.shared.run(ipatoolPath, args: ["--help"], timeout: .seconds(5)) {
+                    supported = (helpRes.stdout + helpRes.stderr).contains("version")
                 } else {
                     supported = false
                 }
@@ -259,7 +342,8 @@ public final class KeychainVault: @unchecked Sendable {
         } else {
             supported = false
         }
-        lock.withLock { fileStoreSupportCache[ipatoolPath] = supported }
+
+        lock.withLock { fileStoreSupportCache[cacheKey] = supported }
         return supported
     }
 
@@ -269,16 +353,18 @@ public final class KeychainVault: @unchecked Sendable {
         let realIpatoolDir = realHome.appendingPathComponent(".ipatool", isDirectory: true)
         let realAdiDir = realIpatoolDir.appendingPathComponent("adi", isDirectory: true)
         let realCacheDir = realIpatoolDir.appendingPathComponent("cache", isDirectory: true)
-        try? fm.createDirectory(at: realAdiDir, withIntermediateDirectories: true)
-        try? fm.createDirectory(at: realCacheDir, withIntermediateDirectories: true)
+        try? fm.createDirectory(at: realIpatoolDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.createDirectory(at: realAdiDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try? fm.createDirectory(at: realCacheDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: realIpatoolDir.path)
 
-        try fm.createDirectory(at: sessionsRootDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: sessionsRootDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionsRootDir.path)
 
         let sessionHome = sessionsRootDir.appendingPathComponent(UUID().uuidString, isDirectory: true)
         let ipatoolDir = sessionHome.appendingPathComponent(".ipatool", isDirectory: true)
-        try fm.createDirectory(at: ipatoolDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: sessionHome, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        try fm.createDirectory(at: ipatoolDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: sessionHome.path)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ipatoolDir.path)
 
@@ -288,18 +374,38 @@ public final class KeychainVault: @unchecked Sendable {
 
         let credsURL = ipatoolDir.appendingPathComponent("credentials.json")
         if let initialTokenData {
-            try initialTokenData.write(to: credsURL, options: .atomic)
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: credsURL.path)
+            try Self.writeSecureAtomic(Self.sanitizeCredentialJSONData(initialTokenData), to: credsURL)
         }
         return (sessionHome, credsURL)
     }
 
+    private func wipeRegularFileInPlace(_ fileURL: URL) {
+        guard let vals = try? fileURL.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]),
+              vals.isSymbolicLink != true,
+              vals.isRegularFile == true else {
+            return
+        }
+        let size = min(max(vals.fileSize ?? 0, 0), 65_536)
+        guard size > 0, let handle = try? FileHandle(forWritingTo: fileURL) else { return }
+        defer { try? handle.close() }
+        try? handle.seek(toOffset: 0)
+        try? handle.write(contentsOf: Data(repeating: 0, count: size))
+        try? handle.synchronize()
+        try? handle.truncate(atOffset: 0)
+    }
+
     private func destroyIsolatedSessionHome(_ homeURL: URL) {
         let fm = FileManager.default
-        let credsURL = homeURL.appendingPathComponent(".ipatool/credentials.json")
-        if let attrs = try? fm.attributesOfItem(atPath: credsURL.path),
-           let size = attrs[.size] as? Int, size > 0 {
-            try? Data(repeating: 0, count: min(size, 65536)).write(to: credsURL)
+        let ipatoolDir = homeURL.appendingPathComponent(".ipatool", isDirectory: true)
+        if let items = try? fm.contentsOfDirectory(
+            at: ipatoolDir,
+            includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .fileSizeKey]
+        ) {
+            for item in items {
+                wipeRegularFileInPlace(item)
+            }
+        } else {
+            wipeRegularFileInPlace(ipatoolDir.appendingPathComponent("credentials.json"))
         }
         try? fm.removeItem(at: homeURL)
     }
@@ -324,6 +430,12 @@ public final class KeychainVault: @unchecked Sendable {
     func hasStoredSession(for accountId: UUID) -> Bool {
         if readFromLocalVault(for: accountId) != nil { return true }
         return migrateFromLegacyKeychainIfPresent(accountId: accountId) != nil
+    }
+
+    func hasStoredSessionAsync(for accountId: UUID) async -> Bool {
+        await Task.detached(priority: .userInitiated) { [weak self] in
+            self?.hasStoredSession(for: accountId) ?? false
+        }.value
     }
 
     public func clearActiveIpatoolSlotSync(forceKeychainCleanup: Bool = false) {
@@ -548,10 +660,10 @@ public final class KeychainVault: @unchecked Sendable {
             let result = try await operation(env)
             let captured: Data? = await Task.detached(priority: .userInitiated) { [weak self] in
                 guard let self else { return nil }
-                let data = try? Data(contentsOf: credsURL)
+                let raw = try? Data(contentsOf: credsURL)
                 self.destroyIsolatedSessionHome(homeURL)
-                guard let data, !data.isEmpty else { return nil }
-                return data
+                guard let raw, !raw.isEmpty else { return nil }
+                return Self.sanitizeCredentialJSONData(raw)
             }.value
             return (result, captured)
         } catch {
@@ -596,12 +708,14 @@ public final class KeychainVault: @unchecked Sendable {
             func finalizeFileSession() async {
                 await Task.detached(priority: .userInitiated) { [weak self] in
                     guard let self else { return }
-                    // Если ipatool обновил (refreshed) токен в credentials.json — сразу сохраним его обратно в сейф
-                    if let updated = try? Data(contentsOf: credsURL),
-                       !updated.isEmpty,
-                       updated != originalData,
-                       (try? JSONSerialization.jsonObject(with: updated)) != nil {
-                        try? self.writeToLocalVault(updated, for: profile.id)
+                    // Если ipatool обновил (refreshed) токен в credentials.json — сохраним его обратно в сейф без поля password
+                    if let rawUpdated = try? Data(contentsOf: credsURL),
+                       !rawUpdated.isEmpty,
+                       (try? JSONSerialization.jsonObject(with: rawUpdated)) != nil {
+                        let sanitized = Self.sanitizeCredentialJSONData(rawUpdated)
+                        if sanitized != originalData {
+                            try? self.writeToLocalVault(sanitized, for: profile.id)
+                        }
                     }
                     self.destroyIsolatedSessionHome(homeURL)
                 }.value
@@ -631,7 +745,9 @@ public final class KeychainVault: @unchecked Sendable {
     }
 
     func deleteAccountData(accountId: UUID) {
-        try? FileManager.default.removeItem(at: vaultFileURL(for: accountId))
+        let vaultURL = vaultFileURL(for: accountId)
+        wipeRegularFileInPlace(vaultURL)
+        try? FileManager.default.removeItem(at: vaultURL)
         lock.withLock {
             if activeAccountId == accountId {
                 activeAccountId = nil
