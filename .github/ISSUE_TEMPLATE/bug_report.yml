@@ -23,7 +23,7 @@ body:
     id: version
     attributes:
       label: Версия KOFFi и macOS
-      placeholder: "например: KOFFi 2.26, macOS 26.2 (M3)"
+      placeholder: "например: KOFFi 2.27, macOS 15.4 / 26.2 (M3)"
     validations:
       required: true
   - type: textarea
