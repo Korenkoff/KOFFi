@@ -13,25 +13,21 @@
 [![Release](https://img.shields.io/github/v/release/Korenkoff/KOFFi?style=flat-square&label=Release&color=007AFF)](https://github.com/Korenkoff/KOFFi/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Korenkoff/KOFFi/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Korenkoff/KOFFi/actions/workflows/ci.yml)
 [![macOS](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-black?style=flat-square&logo=apple)](#требования)
-[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64%20%7C%20ARM64)-0078D6?style=flat-square&logo=windows)](#требования)
+[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64%20%7C%20ARM64)-0078D6?style=flat-square&logo=windows)](#версия-для-windows)
 [![Stack](https://img.shields.io/badge/SwiftUI%20%7C%20.NET%208%20WPF-F05138?style=flat-square&logo=swift&logoColor=white)](#сборка-из-исходников)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
 [Скачать последний релиз](https://github.com/Korenkoff/KOFFi/releases/latest) · [История изменений](CHANGELOG.md) · [Сообщить об ошибке](https://github.com/Korenkoff/KOFFi/issues/new/choose)
 
-</div>
-
 <br />
 
-| macOS | Windows |
-| :---: | :---: |
-| ![KOFFi macOS — Магазин](docs/screenshot-store.png) | ![KOFFi Windows — Магазин](docs/screenshot-win-store.png) |
+<img src="docs/screenshot-store.png" alt="KOFFi — Магазин" width="820" />
+
+</div>
 
 ---
 
 KOFFi позволяет скачивать и восстанавливать купленные приложения из App Store (включая удалённые), устанавливать и подписывать `.ipa` на iPhone и вести локальную библиотеку пакетов. Приложение работает прямо на вашем компьютере без собственного бэкенда и телеметрии.
-
-Версия для **macOS** написана на **Swift / SwiftUI**, версия для **Windows** (`windows/`) — на **C# / .NET 8 / WPF (Fluent / Mica) + WebView2**. Обе версии используют единый формат дампов настроек (`v2`) и совместимы между собой.
 
 ## Возможности
 
@@ -42,19 +38,27 @@ KOFFi позволяет скачивать и восстанавливать к
 - **Мой iPhone и библиотека «Скачанные»** — отображение свободной памяти, установленных приложений, их Apple ID и доступных обновлений; выгрузка и перенос `.ipa` между устройствами, удаление приложений, поиск, сортировка и очистка старых дубликатов.
 - **Диагностика и перенос настроек** — перевод типичных ошибок `pymobiledevice3`, `zsign` и `ipatool` в понятные подсказки на русском; экспорт и импорт настроек с каталогом в JSON (совместим между macOS и Windows, без паролей, токенов и сертификатов).
 
-| Мой iPhone (macOS) | Установка и подпись `.ipa` (Windows) |
+| Установка и подпись `.ipa` | Мой iPhone |
 | :---: | :---: |
-| ![Мой iPhone — macOS](docs/screenshot-device.png) | ![Установка и подпись .ipa — Windows](docs/screenshot-win-install.png) |
+| ![Установка и подпись .ipa](docs/screenshot-install.png) | ![Мой iPhone](docs/screenshot-device.png) |
 
-<details>
-<summary>Ещё скриншоты</summary>
+## Версия для Windows
+
+Исходный код версии для **Windows 10 / 11 (x64 и ARM64)** находится в папке [`windows/`](windows/). Приложение написано на **C# / .NET 8 / WPF (`Wpf.Ui` Fluent / Mica) + WebView2**, повторяет все возможности macOS-версии и полностью совместимо с ней по формату дампов настроек (`v2`).
+
+- Хранение сессий в локальном сейфе `AES-256-GCM + HKDF-SHA256 + Windows DPAPI` (`%LOCALAPPDATA%\KOFFi\Vault`).
+- Встроенный разбор `.ipa`, `Info.plist` (`bplist00` / XML) и заголовков Mach-O в памяти без внешних архиваторов.
+- Событийный USB-монитор (`WM_DEVICECHANGE`), ассоциация `.ipa` в Проводнике, уведомления Windows Toast и готовые сборки в [Releases](https://github.com/Korenkoff/KOFFi/releases/latest) — установщик Inno Setup (`.exe`) и портативный `.zip`.
+
+<div align="center">
+  <img src="docs/screenshot-win-store.png" alt="KOFFi for Windows — Магазин" width="800" />
+</div>
+
 <br />
 
-| Установка и подпись `.ipa` (macOS) | Библиотека «Скачанные» (Windows) |
+| Установка и подпись `.ipa` | Скачанные |
 | :---: | :---: |
-| ![Установка и подпись .ipa — macOS](docs/screenshot-install.png) | ![Скачанные — Windows](docs/screenshot-win-library.png) |
-
-</details>
+| ![KOFFi for Windows — Установка .ipa](docs/screenshot-win-install.png) | ![KOFFi for Windows — Скачанные](docs/screenshot-win-library.png) |
 
 ## Установка
 
