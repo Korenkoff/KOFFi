@@ -40,7 +40,7 @@ KOFFi позволяет скачивать и восстанавливать к
 
 | Установка и подпись `.ipa` | Мой iPhone |
 | :---: | :---: |
-| ![Установка и подпись .ipa](docs/screenshot-install.png) | ![Мой iPhone](docs/screenshot-device.png) |
+| <img src="docs/screenshot-install.png" alt="Установка и подпись .ipa" width="460" /> | <img src="docs/screenshot-device.png" alt="Мой iPhone" width="460" /> |
 
 ## Версия для Windows
 
