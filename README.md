@@ -19,11 +19,13 @@
 
 [Скачать последний релиз](https://github.com/Korenkoff/KOFFi/releases/latest) · [История изменений](CHANGELOG.md) · [Сообщить об ошибке](https://github.com/Korenkoff/KOFFi/issues/new/choose)
 
+</div>
+
 <br />
 
-<img src="docs/screenshot-store.png" alt="KOFFi — Магазин" width="820" />
-
-</div>
+| macOS | Windows |
+| :---: | :---: |
+| ![KOFFi macOS — Магазин](docs/screenshot-store.png) | ![KOFFi Windows — Магазин](docs/screenshot-win-store.png) |
 
 ---
 
@@ -40,9 +42,19 @@ KOFFi позволяет скачивать и восстанавливать к
 - **Мой iPhone и библиотека «Скачанные»** — отображение свободной памяти, установленных приложений, их Apple ID и доступных обновлений; выгрузка и перенос `.ipa` между устройствами, удаление приложений, поиск, сортировка и очистка старых дубликатов.
 - **Диагностика и перенос настроек** — перевод типичных ошибок `pymobiledevice3`, `zsign` и `ipatool` в понятные подсказки на русском; экспорт и импорт настроек с каталогом в JSON (совместим между macOS и Windows, без паролей, токенов и сертификатов).
 
-| Установка и подпись `.ipa` | Мой iPhone |
+| Мой iPhone (macOS) | Установка и подпись `.ipa` (Windows) |
 | :---: | :---: |
-| ![Установка и подпись .ipa](docs/screenshot-install.png) | ![Мой iPhone](docs/screenshot-device.png) |
+| ![Мой iPhone — macOS](docs/screenshot-device.png) | ![Установка и подпись .ipa — Windows](docs/screenshot-win-install.png) |
+
+<details>
+<summary>Ещё скриншоты</summary>
+<br />
+
+| Установка и подпись `.ipa` (macOS) | Библиотека «Скачанные» (Windows) |
+| :---: | :---: |
+| ![Установка и подпись .ipa — macOS](docs/screenshot-install.png) | ![Скачанные — Windows](docs/screenshot-win-library.png) |
+
+</details>
 
 ## Установка
 
