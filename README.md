@@ -8,15 +8,16 @@
 
 # KOFFi
 
-Менеджер iOS-приложений для macOS (Apple Silicon) на SwiftUI.
+Менеджер iOS-приложений для **macOS (Apple Silicon)** и **Windows (x64 / ARM64)**.
 
 [![Release](https://img.shields.io/github/v/release/Korenkoff/KOFFi?style=flat-square&label=Release&color=007AFF)](https://github.com/Korenkoff/KOFFi/releases/latest)
 [![CI](https://img.shields.io/github/actions/workflow/status/Korenkoff/KOFFi/ci.yml?branch=main&style=flat-square&label=CI)](https://github.com/Korenkoff/KOFFi/actions/workflows/ci.yml)
-[![Platform](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-black?style=flat-square&logo=apple)](#требования)
-[![Swift](https://img.shields.io/badge/Swift-5.10%2B%20%2F%20SwiftUI-F05138?style=flat-square&logo=swift&logoColor=white)](#сборка-из-исходников)
+[![macOS](https://img.shields.io/badge/macOS-14.0%2B%20(Apple%20Silicon)-black?style=flat-square&logo=apple)](#требования)
+[![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(x64%20%7C%20ARM64)-0078D6?style=flat-square&logo=windows)](#требования)
+[![Stack](https://img.shields.io/badge/SwiftUI%20%7C%20.NET%208%20WPF-F05138?style=flat-square&logo=swift&logoColor=white)](#сборка-из-исходников)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
 
-[Скачать .dmg](https://github.com/Korenkoff/KOFFi/releases/latest) · [История изменений](CHANGELOG.md) · [Сообщить об ошибке](https://github.com/Korenkoff/KOFFi/issues/new/choose)
+[Скачать последний релиз](https://github.com/Korenkoff/KOFFi/releases/latest) · [История изменений](CHANGELOG.md) · [Сообщить об ошибке](https://github.com/Korenkoff/KOFFi/issues/new/choose)
 
 <br />
 
@@ -26,22 +27,26 @@
 
 ---
 
-KOFFi позволяет скачивать и восстанавливать купленные приложения из App Store (включая удалённые), устанавливать и подписывать `.ipa` на iPhone и вести локальную библиотеку пакетов. Приложение работает прямо на Mac без собственного бэкенда и телеметрии.
+KOFFi позволяет скачивать и восстанавливать купленные приложения из App Store (включая удалённые), устанавливать и подписывать `.ipa` на iPhone и вести локальную библиотеку пакетов. Приложение работает прямо на вашем компьютере без собственного бэкенда и телеметрии.
+
+Версия для **macOS** написана на **Swift / SwiftUI**, версия для **Windows** (`windows/`) — на **C# / .NET 8 / WPF (Fluent / Mica) + WebView2**. Обе версии используют единый формат дампов настроек (`v2`) и совместимы между собой.
 
 ## Возможности
 
 - **Каталог и покупки из App Store** — каталог российских банков и популярных сервисов с группировкой сборок, фильтры по доступности и покупкам, выбор старых версий (`vX.Y.Z`) и синхронизация истории покупок.
-- **Несколько Apple Account** — токены сессий хранятся в локальном зашифрованном сейфе, переключение между аккаунтами работает без повторных запросов системного Keychain.
-- **Установка и подпись `.ipa`** — прямая установка оригиналов из App Store (не слетают), локальная подпись своим сертификатом (`.p12` + `.mobileprovision`, смена названия, Bundle ID и инжект `.dylib`) или подпись бесплатным Apple Account на 7 дней с напоминаниями и переподписью в один клик. Поддерживается Drag & Drop и открытие `.ipa` из Finder.
+- **Несколько Apple Account** — токены сессий хранятся в локальном зашифрованном сейфе, переключение между аккаунтами работает без повторных запросов системных окон пароля.
+- **Установка и подпись `.ipa`** — прямая установка оригиналов из App Store (не слетают), локальная подпись своим сертификатом (`.p12` + `.mobileprovision`, смена названия, Bundle ID и инжект `.dylib`) или подпись бесплатным Apple Account на 7 дней с напоминаниями и переподписью в один клик. Поддерживается Drag & Drop и открытие `.ipa` из Finder / Проводника.
 - **Очередь задач** — последовательная загрузка, подпись и установка нескольких приложений с просмотром очереди и отменой текущей операции.
 - **Мой iPhone и библиотека «Скачанные»** — отображение свободной памяти, установленных приложений, их Apple ID и доступных обновлений; выгрузка и перенос `.ipa` между устройствами, удаление приложений, поиск, сортировка и очистка старых дубликатов.
-- **Диагностика и экспорт настроек** — перевод типичных ошибок `pymobiledevice3`, `zsign` и `ipatool` в понятные подсказки на русском; экспорт и импорт настроек с каталогом в JSON без паролей, токенов и сертификатов.
+- **Диагностика и перенос настроек** — перевод типичных ошибок `pymobiledevice3`, `zsign` и `ipatool` в понятные подсказки на русском; экспорт и импорт настроек с каталогом в JSON (совместим между macOS и Windows, без паролей, токенов и сертификатов).
 
 | Установка и подпись `.ipa` | Мой iPhone |
 | :---: | :---: |
 | ![Установка и подпись .ipa](docs/screenshot-install.png) | ![Мой iPhone](docs/screenshot-device.png) |
 
 ## Установка
+
+### macOS (Apple Silicon)
 
 1. Скачайте **`KOFFi-x.x-arm64.dmg`** со страницы [Releases](https://github.com/Korenkoff/KOFFi/releases/latest).
 2. Откройте образ и перетащите **KOFFi** в `/Applications`.
@@ -53,19 +58,27 @@ KOFFi позволяет скачивать и восстанавливать к
 > xattr -cr /Applications/KOFFi.app
 > ```
 
+### Windows (x64 / ARM64)
+
+1. Скачайте со страницы [Releases](https://github.com/Korenkoff/KOFFi/releases/latest) установщик **`KOFFi-Setup-x.x-<arch>.exe`** (или портативный архив **`KOFFi-x.x-win-<arch>-portable.zip`**).
+2. Установите драйвер Apple USB — [«Устройства Apple» (Apple Devices)](https://apps.microsoft.com/detail/9np83lwlpz9k) из Microsoft Store или классический iTunes (нужен для подключения iPhone).
+3. Запустите **KOFFi** — `ipatool.exe` уже вшит в сборку, а `pymobiledevice3` мастер первого запуска поставит автоматически через `uv` (с проверкой SHA-256). Для локальной подписи своим `.p12`-сертификатом при необходимости положите `zsign.exe` в папку `Helpers\`.
+
 ## Требования
 
-- Mac на Apple Silicon (M1–M4)
-- macOS 14.0 Sonoma или новее (на macOS 26 используется Liquid Glass, на macOS 14–15 — стандартный material-интерфейс)
+- **macOS:** Mac на Apple Silicon (M1–M4), macOS 14.0 Sonoma или новее (на macOS 26 используется Liquid Glass, на macOS 14–15 — стандартный material-интерфейс).
+- **Windows:** Windows 10 (19041+) или Windows 11 (`x64` / `ARM64`), Microsoft Edge WebView2 Runtime (предустановлен в Windows 11) и Apple Devices / iTunes для USB-драйвера.
 
 ## Приватность и хранение данных
 
 - Приложение общается только напрямую с серверами Apple и открытым каталогом на GitHub — собственного бэкенда и аналитики нет.
-- Сессии Apple Account шифруются локально (`AES-GCM` + `HKDF-SHA256`) в `~/Library/Application Support/KOFFi/Vault` с правами `0700`/`0600`. Сырой пароль Apple ID из файлов сессий `ipatool` не сохраняется.
-- Инспекция `.ipa` и извлечение иконок выполняются потоково в памяти (`unzip -p`) без распаковки архивов на диск; при автоустановке `uv` проверяется контрольная сумма SHA-256.
+- Сессии Apple Account шифруются локально: на macOS — `AES-GCM` + `HKDF-SHA256` (`~/Library/Application Support/KOFFi/Vault`, права `0700`/`0600`), на Windows — `AES-256-GCM` + `HKDF-SHA256` + `DPAPI CurrentUser` (`%LOCALAPPDATA%\KOFFi\Vault`). Сырой пароль Apple ID не сохраняется.
+- Инспекция `.ipa`, чтение `Info.plist` и проверка заголовков Mach-O выполняются в памяти без распаковки архивов на диск; при автоустановке `uv` проверяется контрольная сумма SHA-256.
 - Пароли, токены и коды 2FA автоматически маскируются в журнале событий и не попадают в файлы экспорта.
 
 ## Сборка из исходников
+
+### macOS
 
 Установите Xcode Command Line Tools (`xcode-select --install`) и ARM64-зависимости:
 
@@ -84,6 +97,21 @@ swift test --arch arm64
 ./build_app.sh          # или ./build_app.sh --offline
 open KOFFi.app
 ./build_dmg.sh          # создаст dist/KOFFi-<VERSION>-arm64.dmg
+```
+
+### Windows
+
+Требуется [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (и опционально [Inno Setup 6](https://jrsoftware.org/isinfo.php) для сборки `.exe`-установщика):
+
+```powershell
+cd windows
+dotnet test
+
+# Портативная сборка (win-x64 или win-arm64)
+.\build_windows.ps1 -Runtime win-x64
+
+# Сборка обеих архитектур вместе с установщиками Inno Setup в windows/dist/
+.\build_windows.ps1 -AllArchitectures -BuildInstaller
 ```
 
 ## Благодарности и лицензия

@@ -1,0 +1,165 @@
+<UserControl x:Class="KOFFi.Windows.Views.Pages.LocalLibraryPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:views="clr-namespace:KOFFi.Windows.Views">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Header + Search & Sort Toolbar -->
+        <StackPanel Grid.Row="0" Margin="24,16,24,0">
+            <DockPanel Margin="0,0,0,14">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <ui:Button x:Name="CleanupDuplicatesBtn"
+                               Icon="{ui:SymbolIcon Sparkle20}"
+                               Style="{StaticResource KoffiSecondaryButton}"
+                               Padding="10,6" FontSize="12"
+                               Margin="0,0,8,0" Visibility="Collapsed"
+                               ToolTip="Переместить старые копии одних и тех же приложений в Корзину"
+                               Click="CleanupDuplicatesBtn_Click" />
+                    <ui:Button Content="Папка"
+                               Icon="{ui:SymbolIcon FolderOpen20}"
+                               Style="{StaticResource KoffiSecondaryButton}"
+                               Padding="10,6" FontSize="12"
+                               Margin="0,0,8,0"
+                               Click="OpenFolderBtn_Click" />
+                    <ui:Button Content="Обновить"
+                               Icon="{ui:SymbolIcon ArrowClockwise20}"
+                               Style="{StaticResource KoffiSecondaryButton}"
+                               Padding="10,6" FontSize="12"
+                               Click="RefreshBtn_Click" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Скачанные" FontSize="22" FontWeight="Bold" />
+                    <TextBlock x:Name="CountText" Text=" · 0" FontSize="18" FontWeight="Medium"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Bottom" Margin="2,0,0,1" />
+                    <TextBlock x:Name="TotalSizeText" FontSize="12.5" FontWeight="Medium"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Bottom" Margin="8,0,0,3" />
+                </StackPanel>
+            </DockPanel>
+
+            <Grid x:Name="ToolbarRow" Margin="0,0,0,14" Visibility="Collapsed">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ui:TextBox x:Name="SearchBox"
+                            PlaceholderText="Поиск по названию, файлу или Bundle ID…"
+                            Icon="{ui:SymbolIcon Search20}"
+                            Margin="0,0,12,0"
+                            TextChanged="SearchBox_TextChanged" />
+
+                <Border Grid.Column="1" CornerRadius="8" Padding="3"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton Content="По дате" Style="{StaticResource KoffiSegmentButton}"
+                                     GroupName="LibSort" IsChecked="True" Click="SortRadio_Click" Tag="Newest" />
+                        <RadioButton Content="По размеру" Style="{StaticResource KoffiSegmentButton}"
+                                     GroupName="LibSort" Click="SortRadio_Click" Tag="Largest" />
+                        <RadioButton Content="По имени" Style="{StaticResource KoffiSegmentButton}"
+                                     GroupName="LibSort" Click="SortRadio_Click" Tag="Name" />
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </StackPanel>
+
+        <!-- Row 1: Virtualized Files List + States -->
+        <Grid Grid.Row="1" Margin="24,0,24,0">
+            <StackPanel x:Name="ScanningPanel" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,48" Visibility="Collapsed">
+                <ui:ProgressRing Width="32" Height="32" IsIndeterminate="True" />
+                <TextBlock Text="Сканируем скачанные .ipa..." FontSize="13"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,12,0,0" />
+            </StackPanel>
+
+            <Border x:Name="EmptyCard" Style="{StaticResource KoffiCardStyle}" Padding="28,48" VerticalAlignment="Top" Visibility="Collapsed">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="380">
+                    <ui:SymbolIcon Symbol="Archive24" FontSize="40" Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptyTitle" Text="Пока нет скачанных файлов" FontSize="16" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Margin="0,10,0,4" />
+                    <TextBlock x:Name="EmptySubtitle"
+                               Text="Все .ipa из Магазина, с iPhone или после подписи появятся здесь."
+                               FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <ListBox x:Name="FilesListBox"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0,0,0,72"
+                     HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     VirtualizingPanel.CacheLengthUnit="Page"
+                     VirtualizingPanel.CacheLength="1,1">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{StaticResource KoffiListRowStyle}"
+                                Tag="{Binding}"
+                                Loaded="FileRow_Loaded"
+                                DataContextChanged="FileRow_DataContextChanged"
+                                MouseRightButtonUp="FileRow_RightClick">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <views:AppIconControl Grid.Column="0" IconSize="44" Margin="0,0,12,0" />
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding AppName}" FontSize="14" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextTrimming="CharacterEllipsis" />
+                                    <TextBlock Text="{Binding FileName}" FontSize="11" Foreground="{DynamicResource TextFillColorTertiaryBrush}" TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                    <ui:Button Content="Подписать"
+                                               Style="{StaticResource KoffiSecondaryButton}"
+                                               Padding="11,5" FontSize="12" Margin="0,0,6,0"
+                                               Tag="{Binding}" Click="SignFile_Click" />
+                                    <ui:Button Content="Установить"
+                                               Style="{StaticResource KoffiSecondaryButton}"
+                                               Padding="11,5" FontSize="12" FontWeight="SemiBold" Margin="0,0,6,0"
+                                               Tag="{Binding}" Click="InstallFile_Click" />
+                                    <ui:Button Icon="{ui:SymbolIcon Delete20}"
+                                               Style="{StaticResource KoffiSecondaryButton}"
+                                               Padding="7,5" ToolTip="Переместить в Корзину"
+                                               Tag="{Binding}" Click="TrashFile_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+    </Grid>
+</UserControl>

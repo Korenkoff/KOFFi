@@ -1,0 +1,49 @@
+<UserControl x:Class="KOFFi.Windows.Views.Pages.AccountsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,16,24,72">
+            <DockPanel Margin="0,0,0,16">
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <ui:Button Content="Безопасность"
+                               Icon="{ui:SymbolIcon ShieldCheckmark20}"
+                               Style="{DynamicResource KoffiSecondaryButton}"
+                               Padding="12,6" FontSize="12"
+                               Margin="0,0,8,0"
+                               Click="SafetyGuide_Click" />
+                    <ui:Button Content="Добавить аккаунт"
+                               Icon="{ui:SymbolIcon Add20}"
+                               Style="{DynamicResource KoffiPrimaryButton}"
+                               Padding="14,6" FontSize="12.5"
+                               Click="AddAccount_Click" />
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Аккаунты" FontSize="22" FontWeight="Bold" />
+                    <TextBlock x:Name="CountText" Text=" · 0" FontSize="18" FontWeight="Medium"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Bottom" Margin="2,0,0,1" />
+                </StackPanel>
+            </DockPanel>
+
+            <!-- Empty state -->
+            <Border x:Name="EmptyCard" Style="{DynamicResource KoffiCardStyle}" Padding="28,48" Visibility="Collapsed">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="420">
+                    <ui:SymbolIcon Symbol="Person24" FontSize="40" Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Пока нет добавленных аккаунтов" FontSize="16" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Margin="0,12,0,4" />
+                    <TextBlock Text="Токены хранятся локально в зашифрованном AES-GCM + DPAPI сейфе на вашем ПК. Пароли никогда не попадают в дампы."
+                               FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,16" />
+                    <ui:Button Content="Войти в Apple Account"
+                               Style="{DynamicResource KoffiPrimaryButton}"
+                               HorizontalAlignment="Center" Padding="18,8"
+                               Click="AddAccount_Click" />
+                </StackPanel>
+            </Border>
+
+            <StackPanel x:Name="AccountsPanel" />
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

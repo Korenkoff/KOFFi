@@ -1,0 +1,40 @@
+<ui:FluentWindow x:Class="KOFFi.Windows.Views.Dialogs.SafetyGuideDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Безопасность Apple Account"
+                 Width="490" SizeToContent="Height"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Безопасность" ShowMinimize="False" ShowMaximize="False" />
+
+        <StackPanel Grid.Row="1" Margin="24,10,24,24">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                <ui:SymbolIcon Symbol="ShieldCheckmark24" FontSize="22"
+                               Foreground="{DynamicResource KoffiSuccessBrush}" Margin="0,0,10,0" />
+                <TextBlock Text="Безопасность Apple Account" FontSize="19" FontWeight="Bold" VerticalAlignment="Center" />
+            </StackPanel>
+
+            <StackPanel TextBlock.FontSize="13" TextBlock.Foreground="{DynamicResource TextFillColorSecondaryBrush}">
+                <TextBlock Text="• Восстановление своих покупок из Магазина и локальная подпись через .p12 безопасны для аккаунта." TextWrapping="Wrap" Margin="0,0,0,10" />
+                <TextBlock Text="• Для бесплатной 7-дневной подписи сторонних .ipa (через Anisette) лучше завести отдельный пустой Apple Account." TextWrapping="Wrap" Margin="0,0,0,10" />
+                <TextBlock Text="• Не авторизуйте один Apple ID на 5–10 чужих iPhone — ставьте приложения с аккаунта владельца телефона или используйте отдельный аккаунт." TextWrapping="Wrap" Margin="0,0,0,10" />
+                <TextBlock Text="• Токены хранятся локально в зашифрованном AES-GCM + DPAPI сейфе на вашем ПК (%LOCALAPPDATA%\KOFFi\Vault) и передаются в ipatool через изолированную временную сессию. При удалении аккаунта стираются и токен, и веб-профиль." TextWrapping="Wrap" />
+            </StackPanel>
+
+            <ui:Button Content="Понятно" Style="{DynamicResource KoffiPrimaryButton}"
+                       HorizontalAlignment="Right" Padding="20,7" Margin="0,18,0,0"
+                       Click="Ok_Click" />
+        </StackPanel>
+    </Grid>
+</ui:FluentWindow>

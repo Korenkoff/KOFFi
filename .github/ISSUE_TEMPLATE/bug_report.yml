@@ -22,8 +22,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: Версия KOFFi и macOS
-      placeholder: "например: KOFFi 2.27, macOS 15.4 / 26.2 (M3)"
+      label: Версия KOFFi и ОС
+      placeholder: "например: KOFFi 2.27, macOS 15.4 (M3) или Windows 11 (x64)"
     validations:
       required: true
   - type: textarea

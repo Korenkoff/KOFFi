@@ -1,0 +1,41 @@
+<ui:FluentWindow x:Class="KOFFi.Windows.Views.Dialogs.ManualAddAppDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Добавить приложение по ID"
+                 Width="440" SizeToContent="Height"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Добавить по ID" ShowMinimize="False" ShowMaximize="False" />
+
+        <StackPanel Grid.Row="1" Margin="22,8,22,22">
+            <TextBlock Text="Добавить приложение по ID" FontSize="18" FontWeight="Bold" Margin="0,0,0,14" />
+
+            <ui:TextBox x:Name="NameBox" PlaceholderText="Название (например, Сбер Клон)" Margin="0,0,0,10" />
+            <ui:TextBox x:Name="IdBox" PlaceholderText="Ссылка из App Store, App ID или Bundle ID"
+                        TextChanged="IdBox_TextChanged" KeyDown="IdBox_KeyDown" />
+
+            <TextBlock x:Name="ValidationText" Visibility="Collapsed"
+                       Foreground="{DynamicResource KoffiDangerBrush}"
+                       FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0" />
+
+            <DockPanel Margin="0,18,0,0">
+                <ui:Button Content="Отмена" Style="{DynamicResource KoffiSecondaryButton}" Padding="16,7" Click="Cancel_Click" />
+                <ui:Button x:Name="AddBtn" Content="Добавить" Style="{DynamicResource KoffiPrimaryButton}"
+                           DockPanel.Dock="Right" HorizontalAlignment="Right"
+                           Padding="18,7" IsEnabled="False"
+                           Click="Add_Click" />
+            </DockPanel>
+        </StackPanel>
+    </Grid>
+</ui:FluentWindow>

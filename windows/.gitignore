@@ -1,0 +1,10 @@
+bin/
+obj/
+dist/
+publish/
+.vs/
+*.user
+*.suo
+Helpers/*.exe
+Helpers/*.dll
+.DS_Store

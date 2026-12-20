@@ -1,0 +1,13 @@
+<Project>
+  <PropertyGroup>
+    <KoffiVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)VERSION').Trim())</KoffiVersion>
+    <Version>$(KoffiVersion)</Version>
+    <InformationalVersion>$(KoffiVersion)</InformationalVersion>
+    <Product>KOFFi for Windows</Product>
+    <Company>KOFFi</Company>
+    <Authors>KOFFi</Authors>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+  </PropertyGroup>
+</Project>

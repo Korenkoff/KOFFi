@@ -1,0 +1,144 @@
+<ui:FluentWindow x:Class="KOFFi.Windows.Views.Dialogs.AccountLibraryDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:views="clr-namespace:KOFFi.Windows.Views"
+                 Title="Библиотека аккаунта"
+                 Width="680" Height="620"
+                 MinWidth="600" MinHeight="520"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Библиотека аккаунта" ShowMinimize="False" ShowMaximize="False" />
+
+        <DockPanel Grid.Row="1" Margin="22,8,22,20">
+            <!-- Header -->
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                <TextBlock x:Name="TitleText" FontSize="20" FontWeight="Bold" />
+                <TextBlock x:Name="SubtitleText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,12" />
+
+                <ui:Button Content="Загрузить покупки из Apple ID"
+                           Icon="{ui:SymbolIcon Globe20}"
+                           Style="{DynamicResource KoffiPrimaryButton}"
+                           Padding="14,7"
+                           HorizontalAlignment="Left"
+                           Click="OpenWebSync_Click"
+                           Margin="0,0,0,10" />
+
+                <!-- Quick check ID -->
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox x:Name="QuickCheckBox"
+                                PlaceholderText="Проверить и добавить любой App ID, ссылку или Bundle ID…"
+                                Margin="0,0,8,0" />
+                    <ui:ProgressRing x:Name="QuickCheckRing" Grid.Column="1" Width="18" Height="18"
+                                     IsIndeterminate="True" Visibility="Collapsed" Margin="0,0,8,0" />
+                    <ui:SymbolIcon x:Name="QuickCheckResultIcon" Grid.Column="1" FontSize="18"
+                                   Visibility="Collapsed" Margin="0,0,8,0" VerticalAlignment="Center" />
+                    <ui:Button x:Name="QuickCheckBtn" Grid.Column="2" Content="Проверить"
+                               Style="{DynamicResource KoffiSecondaryButton}" Padding="12,7"
+                               Click="QuickCheckBtn_Click" />
+                </Grid>
+
+                <!-- Search library -->
+                <ui:TextBox x:Name="SearchBox"
+                            PlaceholderText="Поиск по всей библиотеке аккаунта…"
+                            Icon="{ui:SymbolIcon Search20}"
+                            TextChanged="SearchBox_TextChanged" />
+            </StackPanel>
+
+            <!-- Empty state -->
+            <Border x:Name="EmptyStateCard" Style="{DynamicResource KoffiCardStyle}" Visibility="Collapsed">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="440">
+                    <ui:SymbolIcon Symbol="Library24" FontSize="36" Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock x:Name="EmptyTitleText" Text="Библиотека пока пуста" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,4" />
+                    <TextBlock x:Name="EmptySubtitleText"
+                               Text="Нажмите «Загрузить покупки из Apple ID» — откроется официальная страница Apple прямо внутри KOFFi, и все ваши приложения автоматически попадут сюда."
+                               FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextAlignment="Center" TextWrapping="Wrap" />
+                </StackPanel>
+            </Border>
+
+            <!-- Virtualized items list -->
+            <ListBox x:Name="LibraryListBox"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     VirtualizingPanel.CacheLengthUnit="Page"
+                     VirtualizingPanel.CacheLength="1,1">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,1,0,1" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Border Style="{DynamicResource KoffiListRowStyle}"
+                                Loaded="LibraryRow_Loaded"
+                                DataContextChanged="LibraryRow_DataContextChanged">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto" />
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+
+                                <views:AppIconControl Grid.Column="0" IconSize="40" Margin="0,0,12,0" />
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="{Binding Item.Name}" FontSize="13.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                                        <ui:SymbolIcon Symbol="CheckmarkCircle20" Foreground="{DynamicResource KoffiSuccessBrush}"
+                                                       FontSize="13" Margin="5,0,0,0" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                    <TextBlock Text="{Binding Item.Subtitle}" FontSize="11.5"
+                                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                               TextTrimming="CharacterEllipsis" />
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <ui:Button Icon="{ui:SymbolIcon History20}"
+                                               Style="{DynamicResource KoffiSecondaryButton}"
+                                               Padding="7,5" Margin="0,0,6,0"
+                                               ToolTip="Выбрать старую версию"
+                                               Tag="{Binding Item}" Click="VersionBtn_Click" />
+                                    <ui:Button Content="{Binding ActionLabel}"
+                                               Style="{DynamicResource KoffiSecondaryButton}"
+                                               Padding="12,5" FontSize="12.5" FontWeight="SemiBold"
+                                               Tag="{Binding Item}" Click="DownloadBtn_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

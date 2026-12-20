@@ -1,0 +1,107 @@
+<ui:FluentWindow x:Class="KOFFi.Windows.Views.Dialogs.AppDetailDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:views="clr-namespace:KOFFi.Windows.Views"
+                 Title="Выбор сборки и версии"
+                 Width="580" Height="640"
+                 MinWidth="520" MinHeight="520"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Сборки и версии" ShowMinimize="False" ShowMaximize="False" />
+
+        <DockPanel Grid.Row="1" Margin="22,8,22,20">
+            <!-- Header -->
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <views:AppIconControl x:Name="HeaderIcon" IconSize="58" Margin="0,0,14,0" />
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                    <TextBlock x:Name="AppNameText" FontSize="20" FontWeight="Bold" TextTrimming="CharacterEllipsis" />
+                    <TextBlock x:Name="AppMetaText" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Account selector -->
+            <Grid x:Name="AccountRow" DockPanel.Dock="Top" Margin="0,0,0,14">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="260" />
+                </Grid.ColumnDefinitions>
+                <TextBlock Text="Аккаунт:" FontSize="13" VerticalAlignment="Center" />
+                <ComboBox x:Name="AccountCombo" Grid.Column="1" SelectionChanged="AccountCombo_SelectionChanged" />
+            </Grid>
+
+            <!-- Bottom footer -->
+            <StackPanel DockPanel.Dock="Bottom">
+                <Separator Margin="0,12,0,14" Opacity="0.35" />
+                <DockPanel>
+                    <ui:ToggleSwitch x:Name="InstallAfterToggle" Content="Установить на iPhone"
+                                     VerticalAlignment="Center"
+                                     Checked="InstallAfterToggle_Changed"
+                                     Unchecked="InstallAfterToggle_Changed" />
+                    <ui:Button x:Name="DownloadBtn" Content="Установить выбранное"
+                               Style="{DynamicResource KoffiPrimaryButton}"
+                               DockPanel.Dock="Right" HorizontalAlignment="Right"
+                               Padding="18,8"
+                               Click="DownloadBtn_Click" />
+                </DockPanel>
+            </StackPanel>
+
+            <!-- Step 2: Version selector -->
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,14,0,0">
+                <DockPanel Margin="0,0,0,8">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="2. Версия приложения" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        <StackPanel x:Name="MetaLoadingPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="10,0,0,0">
+                            <ui:ProgressRing Width="13" Height="13" IsIndeterminate="True" Margin="0,0,5,0" />
+                            <TextBlock Text="Уточняем номера версий…" FontSize="11.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                        <ui:ProgressRing x:Name="VersionsLoadingRing" Width="16" Height="16" IsIndeterminate="True" Visibility="Collapsed" />
+                        <ui:Button x:Name="CheckVersionsBtn" Content="Проверить / загрузить версии"
+                                   Style="{DynamicResource KoffiSecondaryButton}" Padding="10,4" FontSize="12"
+                                   Click="CheckVersionsBtn_Click" />
+                    </StackPanel>
+                </DockPanel>
+
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <ui:SymbolIcon x:Name="OwnershipStatusIcon" Symbol="Info20" FontSize="15"
+                                   VerticalAlignment="Center" Margin="0,0,6,0" Visibility="Collapsed" />
+                    <TextBlock x:Name="OwnershipStatusText" FontSize="12" TextWrapping="Wrap" VerticalAlignment="Center" />
+                </StackPanel>
+
+                <Grid x:Name="VersionPickerRow" Visibility="Collapsed">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Версия:" FontSize="12.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <ComboBox x:Name="VersionCombo" Grid.Column="1" />
+                </Grid>
+            </StackPanel>
+
+            <!-- Step 1: Editions list -->
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Top" Text="1. Выберите клон (сборку)" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,0,8" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel x:Name="EditionsPanel" />
+                </ScrollViewer>
+            </DockPanel>
+        </DockPanel>
+    </Grid>
+</ui:FluentWindow>

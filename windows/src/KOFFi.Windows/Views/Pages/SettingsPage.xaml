@@ -1,0 +1,272 @@
+<UserControl x:Class="KOFFi.Windows.Views.Pages.SettingsPage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="24,16,24,76">
+            <DockPanel Margin="0,0,0,16">
+                <ui:Button Content="Памятка по безопасности"
+                           Icon="{ui:SymbolIcon ShieldCheckmark20}"
+                           Style="{StaticResource KoffiSecondaryButton}"
+                           DockPanel.Dock="Right"
+                           Padding="12,6" FontSize="12"
+                           VerticalAlignment="Center"
+                           Click="SafetyGuide_Click" />
+                <TextBlock Text="Настройки" FontSize="22" FontWeight="Bold" VerticalAlignment="Center" />
+            </DockPanel>
+
+            <!-- 1. Catalog Database -->
+            <Border Style="{StaticResource KoffiCardStyle}" Margin="0,0,0,12">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Width="28" Height="28" CornerRadius="8" Margin="0,0,10,0"
+                                Background="{DynamicResource KoffiAccentBgBrush}">
+                            <ui:SymbolIcon Symbol="CloudArrowDown24" FontSize="16"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource KoffiAccentBrush}" />
+                        </Border>
+                        <TextBlock Text="База приложений" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <DockPanel>
+                        <ui:Button x:Name="SyncNowBtn" Content="Обновить сейчас"
+                                   Style="{StaticResource KoffiPrimaryButton}"
+                                   DockPanel.Dock="Right" Padding="14,6"
+                                   VerticalAlignment="Center" Click="SyncNowBtn_Click" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock x:Name="CatalogInfoText" FontSize="13.5" FontWeight="Medium" />
+                            <TextBlock x:Name="LastSyncText" FontSize="12"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,2,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 2. Backup / Safe Dump -->
+            <Border Style="{StaticResource KoffiCardStyle}" Margin="0,0,0,12">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Border Width="28" Height="28" CornerRadius="8" Margin="0,0,10,0"
+                                Background="{DynamicResource KoffiAccentBgBrush}">
+                            <ui:SymbolIcon Symbol="Save24" FontSize="16"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource KoffiAccentBrush}" />
+                        </Border>
+                        <TextBlock Text="Резервная копия и перенос (Дамп)" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <TextBlock Text="Сохраняет список приложений, привязки к аккаунтам и настройки (совместим с KOFFi для macOS). Из соображений безопасности сохраняются только email — пароли на другом устройстве нужно ввести заново, а сертификаты не сохраняются вообще."
+                               FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextWrapping="Wrap" Margin="0,0,0,12" />
+                    <ui:ToggleSwitch x:Name="ReplaceOnImportToggle"
+                                     Content="Полностью заменять текущие настройки при импорте"
+                                     FontSize="12.5" Margin="0,0,0,12" />
+                    <StackPanel Orientation="Horizontal">
+                        <ui:Button Content="Сохранить дамп…" Icon="{ui:SymbolIcon ArrowUpload20}"
+                                   Style="{StaticResource KoffiPrimaryButton}" Padding="14,6" Margin="0,0,10,0"
+                                   Click="ExportDump_Click" />
+                        <ui:Button Content="Загрузить дамп…" Icon="{ui:SymbolIcon ArrowDownload20}"
+                                   Style="{StaticResource KoffiSecondaryButton}" Padding="14,6"
+                                   Click="ImportDump_Click" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 3. General Settings -->
+            <Border Style="{StaticResource KoffiCardStyle}" Margin="0,0,0,12">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                        <Border Width="28" Height="28" CornerRadius="8" Margin="0,0,10,0"
+                                Background="{DynamicResource KoffiAccentBgBrush}">
+                            <ui:SymbolIcon Symbol="Options24" FontSize="16"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource KoffiAccentBrush}" />
+                        </Border>
+                        <TextBlock Text="Основные" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+
+                    <ui:ToggleSwitch x:Name="InstallAfterDownloadToggle"
+                                     Content="Сразу устанавливать приложения на iPhone после скачивания"
+                                     Checked="InstallAfterDownloadToggle_Changed"
+                                     Unchecked="InstallAfterDownloadToggle_Changed" />
+
+                    <Separator Margin="0,12" Opacity="0.25" />
+
+                    <DockPanel Margin="0,0,0,12">
+                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                            <ui:Button Content="Изменить…" Style="{StaticResource KoffiSecondaryButton}" Padding="10,5" FontSize="12"
+                                       Margin="0,0,6,0" Click="ChangeDownloadsDir_Click" />
+                            <ui:Button x:Name="ResetDownloadsDirBtn" Content="По умолчанию" Style="{StaticResource KoffiSecondaryButton}"
+                                       Padding="10,5" FontSize="12" Margin="0,0,6,0" Visibility="Collapsed"
+                                       Click="ResetDownloadsDir_Click" />
+                            <ui:Button Content="Проводник" Style="{StaticResource KoffiSecondaryButton}" Padding="10,5" FontSize="12"
+                                       Click="OpenDownloadsDir_Click" />
+                        </StackPanel>
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,10,0">
+                            <TextBlock Text="Папка загрузок" FontSize="13.5" FontWeight="Medium" />
+                            <TextBlock x:Name="DownloadsPathText" FontSize="11.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" />
+                        </StackPanel>
+                    </DockPanel>
+
+                    <DockPanel>
+                        <ui:Button Content="Очистить кэш иконок" Style="{StaticResource KoffiSecondaryButton}" DockPanel.Dock="Right"
+                                   Padding="10,5" FontSize="12" VerticalAlignment="Center"
+                                   Click="ClearIconCache_Click" />
+                        <StackPanel VerticalAlignment="Center">
+                            <TextBlock Text="Кэш иконок" FontSize="13.5" FontWeight="Medium" />
+                            <TextBlock Text="Иконки из App Store и скачанных .ipa" FontSize="11.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 4. About & Local Installer Update -->
+            <Border Style="{StaticResource KoffiCardStyle}" Margin="0,0,0,12">
+                <StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <Border Width="28" Height="28" CornerRadius="8" Margin="0,0,10,0"
+                                Background="{DynamicResource KoffiAccentBgBrush}">
+                            <ui:SymbolIcon Symbol="Info20" FontSize="16"
+                                           HorizontalAlignment="Center" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource KoffiAccentBrush}" />
+                        </Border>
+                        <TextBlock Text="О программе и обновление" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </StackPanel>
+                    <DockPanel>
+                        <ui:Button Content="Обновить из инсталлятора…"
+                                   Icon="{ui:SymbolIcon ArrowUpload20}"
+                                   Style="{StaticResource KoffiSecondaryButton}"
+                                   DockPanel.Dock="Right"
+                                   Padding="12,6" FontSize="12"
+                                   VerticalAlignment="Center"
+                                   ToolTip="Выберите локальный файл KOFFi-Setup-*.exe для обновления поверх текущей версии"
+                                   Click="UpdateFromInstaller_Click" />
+                        <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                            <TextBlock x:Name="AppVersionInfoText" FontSize="13.5" FontWeight="Medium" />
+                            <TextBlock x:Name="AppInstallInfoText" FontSize="11.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                       TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                            <TextBlock Text="Зависимости закреплены за версией KOFFi и обновляются только вместе с новой версией или вручную. Удаление — через Панель управления Windows."
+                                       FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}"
+                                       TextWrapping="Wrap" Margin="0,4,0,0" />
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- 5. Advanced CardExpander (Engines + Anisette + Logs) -->
+            <ui:CardExpander x:Name="ProToolsExpander"
+                             Icon="{ui:SymbolIcon Wrench24}"
+                             CornerRadius="12">
+                <ui:CardExpander.Header>
+                    <StackPanel>
+                        <TextBlock Text="Для продвинутых" FontSize="14.5" FontWeight="SemiBold" />
+                        <TextBlock Text="Пути к движкам (ipatool, zsign, pymobiledevice3), Anisette и журнал событий"
+                                   FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                    </StackPanel>
+                </ui:CardExpander.Header>
+
+                <StackPanel Margin="0,4,0,0">
+                    <!-- ipatool -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="145" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="IpatoolDot" Width="8" Height="8" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="ipatool" FontSize="12.5" VerticalAlignment="Center" />
+                        <ui:TextBox x:Name="IpatoolBox" Grid.Column="2" PlaceholderText="не найден" FontSize="12" TextChanged="ToolPath_Changed" />
+                        <ui:Button Grid.Column="3" Content="…" Style="{StaticResource KoffiSecondaryButton}" Padding="10,5" Margin="6,0,0,0" Click="BrowseIpatool_Click" />
+                    </Grid>
+
+                    <!-- zsign -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="145" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="ZsignDot" Width="8" Height="8" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="zsign" FontSize="12.5" VerticalAlignment="Center" />
+                        <ui:TextBox x:Name="ZsignBox" Grid.Column="2" PlaceholderText="не найден" FontSize="12" TextChanged="ToolPath_Changed" />
+                        <ui:Button Grid.Column="3" Content="…" Style="{StaticResource KoffiSecondaryButton}" Padding="10,5" Margin="6,0,0,0" Click="BrowseZsign_Click" />
+                    </Grid>
+
+                    <!-- pymobiledevice3 -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="145" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="PymdDot" Width="8" Height="8" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="pymobiledevice3" FontSize="12.5" VerticalAlignment="Center" />
+                        <ui:TextBox x:Name="PymdBox" Grid.Column="2" PlaceholderText="не найден" FontSize="12" TextChanged="ToolPath_Changed" />
+                        <ui:Button Grid.Column="3" Content="…" Style="{StaticResource KoffiSecondaryButton}" Padding="10,5" Margin="6,0,0,0" Click="BrowsePymd_Click" />
+                    </Grid>
+
+                    <!-- sideload CLI -->
+                    <Grid Margin="0,0,0,8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="16" />
+                            <ColumnDefinition Width="145" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <Ellipse x:Name="SideloadDot" Width="8" Height="8" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" Text="7-day CLI (emload)" FontSize="12.5" VerticalAlignment="Center" />
+                        <ui:TextBox x:Name="SideloadBox" Grid.Column="2" PlaceholderText="опционально" FontSize="12" TextChanged="ToolPath_Changed" />
+                        <ui:Button Grid.Column="3" Content="…" Style="{StaticResource KoffiSecondaryButton}" Padding="10,5" Margin="6,0,0,0" Click="BrowseSideload_Click" />
+                    </Grid>
+
+                    <!-- Anisette -->
+                    <Grid Margin="0,0,0,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="161" />
+                            <ColumnDefinition Width="*" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Grid.Column="0" Text="Anisette сервер" FontSize="12.5" VerticalAlignment="Center" />
+                        <ui:TextBox x:Name="AnisetteBox" Grid.Column="1" FontSize="12" TextChanged="ToolPath_Changed" />
+                    </Grid>
+
+                    <!-- Pro Actions -->
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
+                        <ui:Button Content="Найти движки" Style="{StaticResource KoffiSecondaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="DetectTools_Click" />
+                        <ui:Button Content="Обновить движки" Icon="{ui:SymbolIcon ArrowSync20}" Style="{StaticResource KoffiSecondaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="ReinstallDeps_Click" />
+                        <ui:Button Content="Папка Helpers" Icon="{ui:SymbolIcon FolderOpen20}" Style="{StaticResource KoffiSecondaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="OpenHelpersDir_Click" />
+                        <ui:Button x:Name="ToggleLogsBtn" Content="Журнал (0)" Style="{StaticResource KoffiSecondaryButton}" Padding="12,5" FontSize="12" Margin="0,0,8,0" Click="ToggleLogs_Click" />
+                        <ui:Button Content="Сбросить каталог" Style="{StaticResource KoffiSecondaryButton}" Padding="12,5" FontSize="12" Click="ResetCatalog_Click" />
+                    </StackPanel>
+
+                    <!-- Logs Console -->
+                    <StackPanel x:Name="LogsContainer" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,6">
+                            <TextBlock Text="Журнал событий (секреты автоматически маскируются)" FontSize="11.5"
+                                       Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+                            <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                                <ui:Button Content="Копировать" Style="{StaticResource KoffiSecondaryButton}"
+                                           Padding="8,3" FontSize="11.5" Margin="0,0,6,0" Click="CopyLogs_Click" />
+                                <ui:Button Content="Очистить" Style="{StaticResource KoffiSecondaryButton}"
+                                           Padding="8,3" FontSize="11.5" Click="ClearLogs_Click" />
+                            </StackPanel>
+                        </DockPanel>
+                        <Border Background="#2A000000" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                                BorderThickness="1" CornerRadius="8" Padding="10" Height="180">
+                            <TextBox x:Name="LogsTextBox"
+                                     IsReadOnly="True"
+                                     Background="Transparent" BorderThickness="0"
+                                     FontFamily="Consolas" FontSize="11.5"
+                                     TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" />
+                        </Border>
+                    </StackPanel>
+                </StackPanel>
+            </ui:CardExpander>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

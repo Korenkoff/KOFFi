@@ -1,0 +1,362 @@
+<UserControl x:Class="KOFFi.Windows.Views.Pages.StorePage"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+             xmlns:views="clr-namespace:KOFFi.Windows.Views">
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Row 0: Native Windows 11 Header, Category Strip, Filter & Banners -->
+        <StackPanel Grid.Row="0" Margin="24,16,24,0">
+            <!-- Header + Page Actions + Sort -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Text="Магазин" FontSize="22" FontWeight="Bold" />
+                    <TextBlock x:Name="CatalogCountText" Text=" · 0" FontSize="18" FontWeight="Medium"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               VerticalAlignment="Bottom" Margin="2,0,0,1" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <ui:ProgressRing x:Name="SearchingRing" Width="16" Height="16" IsIndeterminate="True"
+                                     Visibility="Collapsed" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <ui:Button x:Name="SearchAppStoreBtn"
+                               Content="Искать в App Store"
+                               Icon="{ui:SymbolIcon Search20}"
+                               Style="{StaticResource KoffiPrimaryButton}"
+                               Padding="12,5" FontSize="12"
+                               Margin="0,0,8,0" Visibility="Collapsed"
+                               Click="SearchAppStoreBtn_Click" />
+                    <ui:Button Content="По ID"
+                               Icon="{ui:SymbolIcon Add20}"
+                               Style="{StaticResource KoffiSecondaryButton}"
+                               Padding="10,5" FontSize="12"
+                               Margin="0,0,8,0"
+                               ToolTip="Добавить приложение по App ID или ссылке"
+                               Click="ManualAddBtn_Click" />
+                    <ui:Button x:Name="SyncCatalogBtn"
+                               Icon="{ui:SymbolIcon ArrowSync20}"
+                               Style="{StaticResource KoffiSecondaryButton}"
+                               Padding="8,5" FontSize="12"
+                               Margin="0,0,8,0"
+                               ToolTip="Обновить каталог приложений (Ctrl+R)"
+                               Click="SyncCatalogBtn_Click" />
+                    <ComboBox x:Name="SortCombo" Width="178" FontSize="12"
+                              ToolTip="Порядок сортировки каталога"
+                              SelectionChanged="SortCombo_SelectionChanged" />
+                </StackPanel>
+            </Grid>
+
+            <!-- Category Chips with Horizontal Scroll Controls -->
+            <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <ui:Button x:Name="CatLeftBtn" Grid.Column="0"
+                           Icon="{ui:SymbolIcon ChevronLeft20}"
+                           Appearance="Transparent" Padding="4,4" Margin="0,0,4,0"
+                           ToolTip="Прокрутить категории влево"
+                           Click="CatScrollLeft_Click" />
+
+                <ScrollViewer x:Name="CategoriesScroll" Grid.Column="1"
+                              HorizontalScrollBarVisibility="Hidden"
+                              VerticalScrollBarVisibility="Disabled"
+                              PreviewMouseWheel="CategoriesScroll_PreviewMouseWheel">
+                    <ScrollViewer.OpacityMask>
+                        <LinearGradientBrush StartPoint="0,0" EndPoint="1,0">
+                            <GradientStop Color="#FF000000" Offset="0" />
+                            <GradientStop Color="#FF000000" Offset="0.93" />
+                            <GradientStop Color="#00000000" Offset="1" />
+                        </LinearGradientBrush>
+                    </ScrollViewer.OpacityMask>
+                    <StackPanel x:Name="CategoriesPanel" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,28,0" />
+                </ScrollViewer>
+
+                <ui:Button x:Name="CatRightBtn" Grid.Column="2"
+                           Icon="{ui:SymbolIcon ChevronRight20}"
+                           Appearance="Transparent" Padding="4,4" Margin="4,0,0,0"
+                           ToolTip="Прокрутить категории вправо"
+                           Click="CatScrollRight_Click" />
+            </Grid>
+
+            <!-- Availability Filter Bar -->
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <TextBlock Text="Показать:" FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           VerticalAlignment="Center" Margin="2,0,10,0" />
+                <Border CornerRadius="8" Padding="3"
+                        Background="{DynamicResource CardBackgroundFillColorDefaultBrush}"
+                        BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                        BorderThickness="1">
+                    <StackPanel Orientation="Horizontal">
+                        <RadioButton x:Name="FilterAllRadio" Content="Все приложения" Style="{StaticResource KoffiSegmentButton}"
+                                     GroupName="StoreFilter" IsChecked="True" Click="FilterRadio_Click" Tag="All" />
+                        <RadioButton x:Name="FilterStoreRadio" Content="Доступны в App Store" Style="{StaticResource KoffiSegmentButton}"
+                                     GroupName="StoreFilter" Click="FilterRadio_Click" Tag="InAppStore" />
+                        <RadioButton x:Name="FilterOwnedRadio" Content="В моих покупках" Style="{StaticResource KoffiSegmentButton}"
+                                     GroupName="StoreFilter" Click="FilterRadio_Click" Tag="OwnedInLibrary" />
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Missing Required Tools InfoBar -->
+            <Border x:Name="MissingToolsBanner"
+                    Style="{StaticResource KoffiWarningBarStyle}"
+                    Margin="0,0,0,10" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Width="36" Height="36" CornerRadius="10"
+                            Background="{DynamicResource KoffiWarningBgBrush}"
+                            VerticalAlignment="Center" Margin="0,0,12,0">
+                        <ui:SymbolIcon Symbol="Wrench24" Foreground="{DynamicResource KoffiWarningBrush}" FontSize="18"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,14,0">
+                        <TextBlock x:Name="MissingToolsTitle" FontSize="13" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Text="Нажмите «Установить движки» для автоматической загрузки или скопируйте команду для PowerShell."
+                                   FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                    </StackPanel>
+
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <ui:Button Content="Установить движки" Style="{StaticResource KoffiPrimaryButton}"
+                                   Padding="12,6" FontSize="12" Margin="0,0,8,0" Click="OpenSetupWizard_Click" />
+                        <ui:Button Content="Команда" Style="{StaticResource KoffiSecondaryButton}"
+                                   Padding="10,6" FontSize="12" Margin="0,0,8,0"
+                                   ToolTip="Скопировать команду установки в PowerShell"
+                                   Click="CopyInstallCmd_Click" />
+                        <ui:Button Content="Проверить" Style="{StaticResource KoffiSecondaryButton}"
+                                   Padding="10,6" FontSize="12" Click="RecheckTools_Click" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+
+            <!-- Login Prompt Banner -->
+            <Border x:Name="LoginBanner"
+                    Style="{StaticResource KoffiCardStyle}"
+                    Padding="14,12" Margin="0,0,0,10" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+
+                    <Border Grid.Column="0" Width="38" Height="38" CornerRadius="11"
+                            Background="{DynamicResource KoffiAccentBgBrush}"
+                            VerticalAlignment="Center" Margin="0,0,12,0">
+                        <ui:SymbolIcon Symbol="Person24" Foreground="{DynamicResource KoffiAccentBrush}" FontSize="18"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+
+                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                        <TextBlock Text="Войдите в Apple Account" FontSize="13.5" FontWeight="SemiBold" />
+                        <TextBlock Text="Нужен аккаунт, на котором раньше скачивались удалённые приложения."
+                                   FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
+
+                    <ui:Button Grid.Column="2" Content="Войти" Style="{StaticResource KoffiPrimaryButton}"
+                               Padding="16,6" VerticalAlignment="Center" Click="LoginBannerBtn_Click" />
+                </Grid>
+            </Border>
+
+            <!-- Live App Store Search Results -->
+            <StackPanel x:Name="SearchResultsSection" Visibility="Collapsed" Margin="0,0,0,10">
+                <TextBlock Text="Найдено в App Store" FontSize="14" FontWeight="SemiBold"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="2,0,0,8" />
+                <UniformGrid x:Name="SearchResultsGrid" Columns="2" />
+            </StackPanel>
+        </StackPanel>
+
+        <!-- Row 1: Virtualized 120 FPS 2-Column Catalog List -->
+        <Grid Grid.Row="1" Margin="24,0,24,0">
+            <Border x:Name="EmptyCatalogCard" Style="{StaticResource KoffiCardStyle}"
+                    Padding="28,44" VerticalAlignment="Top" Visibility="Collapsed">
+                <StackPanel HorizontalAlignment="Center" MaxWidth="420">
+                    <ui:SymbolIcon Symbol="Search24" FontSize="36" Foreground="{DynamicResource TextFillColorSecondaryBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Ничего не найдено" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,4" />
+                    <TextBlock x:Name="EmptyCatalogDesc" FontSize="12.5"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                               TextAlignment="Center" TextWrapping="Wrap" Margin="0,0,0,14" />
+                    <ui:Button x:Name="ResetFiltersBtn" Content="Сбросить фильтры"
+                               Style="{StaticResource KoffiSecondaryButton}"
+                               HorizontalAlignment="Center" Padding="14,6" Click="ResetFiltersBtn_Click" />
+                </StackPanel>
+            </Border>
+
+            <ListBox x:Name="CatalogListBox"
+                     Background="Transparent"
+                     BorderThickness="0"
+                     Padding="0,0,0,72"
+                     HorizontalContentAlignment="Stretch"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                     ScrollViewer.CanContentScroll="True"
+                     VirtualizingPanel.IsVirtualizing="True"
+                     VirtualizingPanel.VirtualizationMode="Recycling"
+                     VirtualizingPanel.ScrollUnit="Pixel"
+                     VirtualizingPanel.CacheLengthUnit="Page"
+                     VirtualizingPanel.CacheLength="1,1">
+                <ListBox.ItemContainerStyle>
+                    <Style TargetType="ListBoxItem">
+                        <Setter Property="Padding" Value="0" />
+                        <Setter Property="Margin" Value="0,0,0,8" />
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                        <Setter Property="Focusable" Value="False" />
+                        <Setter Property="Template">
+                            <Setter.Value>
+                                <ControlTemplate TargetType="ListBoxItem">
+                                    <ContentPresenter />
+                                </ControlTemplate>
+                            </Setter.Value>
+                        </Setter>
+                    </Style>
+                </ListBox.ItemContainerStyle>
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="10" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+
+                            <!-- Left Card -->
+                            <Border Grid.Column="0" Style="{StaticResource KoffiAppCardStyle}"
+                                    Tag="{Binding Left}"
+                                    Loaded="AppCard_Loaded"
+                                    DataContextChanged="AppCard_DataContextChanged"
+                                    MouseRightButtonUp="AppCard_RightClick">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <views:AppIconControl Grid.Column="0" IconSize="44" Margin="0,0,12,0"
+                                                          Cursor="Hand" MouseLeftButtonUp="AppCardInfo_Click" Tag="{Binding Left}" />
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Cursor="Hand"
+                                                MouseLeftButtonUp="AppCardInfo_Click" Tag="{Binding Left}">
+                                        <Grid HorizontalAlignment="Left">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding Left.App.Name}" FontSize="13.5" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <ui:SymbolIcon Grid.Column="1" Symbol="CheckmarkCircle20" FontSize="13"
+                                                           Foreground="{DynamicResource KoffiSuccessBrush}"
+                                                           Margin="5,0,0,0" VerticalAlignment="Center"
+                                                           ToolTip="Есть в покупках активного аккаунта"
+                                                           Visibility="{Binding Left.IsOwned, Converter={StaticResource BoolToVis}}" />
+                                            <Border Grid.Column="2" CornerRadius="6" Padding="6,1" Margin="6,0,0,0"
+                                                    Background="{DynamicResource KoffiSuccessBgBrush}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{Binding Left.App.HasAvailableEdition, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="App Store" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource KoffiSuccessBrush}" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Left.App.Subtitle}" FontSize="11.5"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <ui:Button Icon="{ui:SymbolIcon History20}"
+                                                   Style="{StaticResource KoffiSubtleIconButton}"
+                                                   Padding="7,5" Margin="0,0,6,0"
+                                                   ToolTip="Выбрать клон и версию"
+                                                   Visibility="{Binding Left.HasMultipleEditions, Converter={StaticResource BoolToVis}}"
+                                                   Tag="{Binding Left}" Click="AppCardVersions_Click" />
+                                        <ui:Button Content="{Binding Left.ActionLabel}"
+                                                   Style="{StaticResource KoffiSecondaryButton}"
+                                                   Padding="12,5" FontSize="12" FontWeight="SemiBold"
+                                                   Tag="{Binding Left}" Click="AppCardAction_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+
+                            <!-- Right Card (hidden if odd last item) -->
+                            <Border Grid.Column="2" Style="{StaticResource KoffiAppCardStyle}"
+                                    Visibility="{Binding Right, Converter={StaticResource NullToCollapsed}}"
+                                    Tag="{Binding Right}"
+                                    Loaded="AppCard_Loaded"
+                                    DataContextChanged="AppCard_DataContextChanged"
+                                    MouseRightButtonUp="AppCard_RightClick">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="Auto" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <views:AppIconControl Grid.Column="0" IconSize="44" Margin="0,0,12,0"
+                                                          Cursor="Hand" MouseLeftButtonUp="AppCardInfo_Click" Tag="{Binding Right}" />
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" Cursor="Hand"
+                                                MouseLeftButtonUp="AppCardInfo_Click" Tag="{Binding Right}">
+                                        <Grid HorizontalAlignment="Left">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="Auto" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Grid.Column="0" Text="{Binding Right.App.Name}" FontSize="13.5" FontWeight="SemiBold"
+                                                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <ui:SymbolIcon Grid.Column="1" Symbol="CheckmarkCircle20" FontSize="13"
+                                                           Foreground="{DynamicResource KoffiSuccessBrush}"
+                                                           Margin="5,0,0,0" VerticalAlignment="Center"
+                                                           ToolTip="Есть в покупках активного аккаунта"
+                                                           Visibility="{Binding Right.IsOwned, Converter={StaticResource BoolToVis}}" />
+                                            <Border Grid.Column="2" CornerRadius="6" Padding="6,1" Margin="6,0,0,0"
+                                                    Background="{DynamicResource KoffiSuccessBgBrush}"
+                                                    VerticalAlignment="Center"
+                                                    Visibility="{Binding Right.App.HasAvailableEdition, Converter={StaticResource BoolToVis}}">
+                                                <TextBlock Text="App Store" FontSize="10.5" FontWeight="SemiBold"
+                                                           Foreground="{DynamicResource KoffiSuccessBrush}" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="{Binding Right.App.Subtitle}" FontSize="11.5"
+                                                   Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                                                   TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                                    </StackPanel>
+
+                                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                                        <ui:Button Icon="{ui:SymbolIcon History20}"
+                                                   Style="{StaticResource KoffiSubtleIconButton}"
+                                                   Padding="7,5" Margin="0,0,6,0"
+                                                   ToolTip="Выбрать клон и версию"
+                                                   Visibility="{Binding Right.HasMultipleEditions, Converter={StaticResource BoolToVis}}"
+                                                   Tag="{Binding Right}" Click="AppCardVersions_Click" />
+                                        <ui:Button Content="{Binding Right.ActionLabel}"
+                                                   Style="{StaticResource KoffiSecondaryButton}"
+                                                   Padding="12,5" FontSize="12" FontWeight="SemiBold"
+                                                   Tag="{Binding Right}" Click="AppCardAction_Click" />
+                                    </StackPanel>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </Grid>
+    </Grid>
+</UserControl>

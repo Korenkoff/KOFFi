@@ -1,0 +1,101 @@
+<ui:FluentWindow x:Class="KOFFi.Windows.Views.Dialogs.AppleLibraryWebWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
+                 Title="Синхронизация покупок Apple ID"
+                 Width="960" Height="710"
+                 MinWidth="800" MinHeight="560"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Синхронизация покупок Apple ID" ShowMinimize="False" />
+
+        <!-- Top Control Bar -->
+        <Border Grid.Row="1" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="16,10">
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <!-- Source mode segmented switch -->
+                    <Border Style="{DynamicResource KoffiCapsuleStyle}" Padding="3" Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="PurchasesModeRadio" Content="Покупки" Style="{DynamicResource KoffiSegmentButton}"
+                                         GroupName="WebSourceMode" IsChecked="True" Click="SourceMode_Click" />
+                            <RadioButton x:Name="InvoicesModeRadio" Content="Счета" Style="{DynamicResource KoffiSegmentButton}"
+                                         GroupName="WebSourceMode" Click="SourceMode_Click" />
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Captured count badge -->
+                    <Border x:Name="CapturedBadge" Style="{DynamicResource KoffiCapsuleStyle}"
+                            Background="{DynamicResource KoffiSuccessBgBrush}"
+                            Padding="10,4" Margin="0,0,10,0" Visibility="Collapsed">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="CheckmarkCircle20" FontSize="13"
+                                           Foreground="{DynamicResource KoffiSuccessBrush}" Margin="0,0,5,0" />
+                            <TextBlock x:Name="CapturedCountText" FontSize="12" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource KoffiSuccessBrush}" />
+                        </StackPanel>
+                    </Border>
+
+                    <ui:Button x:Name="BackBtn" Icon="{ui:SymbolIcon ChevronLeft20}" Style="{DynamicResource KoffiSecondaryButton}"
+                               Padding="8,6" Margin="0,0,6,0" ToolTip="Назад" IsEnabled="False" Click="BackBtn_Click" />
+                    <ui:Button Icon="{ui:SymbolIcon ArrowClockwise20}" Style="{DynamicResource KoffiSecondaryButton}"
+                               Padding="8,6" Margin="0,0,8,0" ToolTip="Обновить страницу" Click="ReloadBtn_Click" />
+                    <ui:Button Content="Готово" Style="{DynamicResource KoffiPrimaryButton}" Padding="14,6" Click="DoneBtn_Click" />
+                </StackPanel>
+
+                <!-- Account & Host info -->
+                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                    <TextBlock x:Name="HeaderTitle" FontSize="14.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                        <TextBlock x:Name="AccountEmailText" FontSize="11.5" Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text=" • " FontSize="11.5" Foreground="{DynamicResource TextFillColorTertiaryBrush}" />
+                        <ui:SymbolIcon x:Name="HostLockIcon" Symbol="LockClosed16" FontSize="11"
+                                       Foreground="{DynamicResource KoffiSuccessBrush}" VerticalAlignment="Center" Margin="0,0,3,0" />
+                        <TextBlock x:Name="HostText" FontSize="11.5" Foreground="{DynamicResource KoffiSuccessBrush}" Text="reportaproblem.apple.com" />
+                    </StackPanel>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- WebView2 Host -->
+        <Grid Grid.Row="2">
+            <wv2:WebView2 x:Name="WebView" />
+
+            <ProgressBar x:Name="LoadingBar"
+                         VerticalAlignment="Top" Height="3"
+                         IsIndeterminate="True"
+                         Visibility="Visible" />
+
+            <Border x:Name="WebViewErrorPanel" Visibility="Collapsed"
+                    Background="{DynamicResource SolidBackgroundFillColorBaseBrush}" Padding="32">
+                <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460">
+                    <ui:SymbolIcon Symbol="Warning24" FontSize="38" Foreground="{DynamicResource KoffiWarningBrush}" HorizontalAlignment="Center" />
+                    <TextBlock Text="Не удалось запустить встроенный браузер WebView2" FontSize="16" FontWeight="SemiBold"
+                               HorizontalAlignment="Center" Margin="0,12,0,6" />
+                    <TextBlock x:Name="WebViewErrorText" FontSize="12.5" TextWrapping="Wrap" TextAlignment="Center"
+                               Foreground="{DynamicResource TextFillColorSecondaryBrush}" />
+                </StackPanel>
+            </Border>
+        </Grid>
+
+        <!-- Bottom tip bar -->
+        <Border Grid.Row="3" BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}" BorderThickness="0,1,0,0" Padding="16,9">
+            <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon Symbol="Info20" Foreground="{DynamicResource TextFillColorSecondaryBrush}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                <TextBlock Text="Прокрутите страницу вниз или выберите нужный год, чтобы подгрузить старые покупки. Вход сохраняется отдельно для каждого аккаунта."
+                           FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}" VerticalAlignment="Center" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

@@ -1,0 +1,27 @@
+<UserControl x:Class="KOFFi.Windows.Views.AppIconControl"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml">
+    <!-- ImageBrush inside Border guarantees smooth rounded corner clipping (unlike WPF Image + ClipToBounds) -->
+    <Grid>
+        <Border x:Name="FallbackBorder"
+                CornerRadius="10"
+                Background="{DynamicResource SubtleFillColorSecondaryBrush}"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="0.8">
+            <ui:SymbolIcon x:Name="FallbackIcon"
+                           Symbol="Apps24"
+                           FontSize="20"
+                           Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                           HorizontalAlignment="Center"
+                           VerticalAlignment="Center" />
+        </Border>
+
+        <Border x:Name="ImageBorder"
+                CornerRadius="10"
+                BorderBrush="{DynamicResource CardStrokeColorDefaultBrush}"
+                BorderThickness="0.8"
+                Visibility="Collapsed"
+                RenderOptions.BitmapScalingMode="HighQuality" />
+    </Grid>
+</UserControl>

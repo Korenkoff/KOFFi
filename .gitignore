@@ -3,6 +3,12 @@
 .swiftpm/
 KOFFi.app/
 dist/
+publish/
+bin/
+obj/
+.vs/
+*.user
+*.suo
 *.ipa
 *.p12
 *.mobileprovision

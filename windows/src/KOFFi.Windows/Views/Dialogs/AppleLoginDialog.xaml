@@ -1,0 +1,73 @@
+<ui:FluentWindow x:Class="KOFFi.Windows.Views.Dialogs.AppleLoginDialog"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 Title="Вход в Apple Account"
+                 Width="430" SizeToContent="Height"
+                 ResizeMode="NoResize"
+                 WindowStartupLocation="CenterOwner"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="None"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+    <Grid Background="{DynamicResource SolidBackgroundFillColorBaseBrush}">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <ui:TitleBar Grid.Row="0" Title="Apple Account" ShowMinimize="False" ShowMaximize="False" />
+
+        <StackPanel Grid.Row="1" Margin="24,10,24,24">
+            <ui:SymbolIcon Symbol="Person24" FontSize="38" HorizontalAlignment="Center" Margin="0,0,0,8" />
+
+            <TextBlock x:Name="HeaderTitle" Text="Вход в Apple Account"
+                       FontSize="20" FontWeight="Bold" HorizontalAlignment="Center" />
+            <TextBlock x:Name="HeaderSubtitle"
+                       Text="Пароль используется только для входа и не сохраняется в дампы."
+                       FontSize="12" Foreground="{DynamicResource TextFillColorSecondaryBrush}"
+                       TextAlignment="Center" TextWrapping="Wrap" Margin="0,4,0,16" />
+
+            <!-- Step 1: Credentials -->
+            <StackPanel x:Name="CredentialsPanel">
+                <Grid Margin="0,0,0,10">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="92" />
+                    </Grid.ColumnDefinitions>
+                    <ui:TextBox x:Name="LabelBox" PlaceholderText="Название (например: Банки РФ)" Margin="0,0,8,0" />
+                    <ComboBox x:Name="RegionCombo" Grid.Column="1" ToolTip="Регион App Store" />
+                </Grid>
+
+                <ui:TextBox x:Name="EmailBox" PlaceholderText="Email Apple Account" Margin="0,0,0,10" />
+                <ui:PasswordBox x:Name="PasswordBox" PlaceholderText="Пароль" KeyDown="Input_KeyDown" />
+            </StackPanel>
+
+            <!-- Step 2: 2FA Code -->
+            <StackPanel x:Name="TwoFactorPanel" Visibility="Collapsed" HorizontalAlignment="Center">
+                <ui:TextBox x:Name="CodeBox"
+                            PlaceholderText="6-значный код"
+                            Width="200"
+                            FontSize="18"
+                            HorizontalContentAlignment="Center"
+                            KeyDown="Input_KeyDown" />
+            </StackPanel>
+
+            <TextBlock x:Name="ErrorText" Visibility="Collapsed"
+                       Foreground="{DynamicResource KoffiDangerBrush}"
+                       FontSize="12" TextWrapping="Wrap" TextAlignment="Center"
+                       Margin="0,10,0,0" />
+
+            <DockPanel Margin="0,18,0,0">
+                <ui:Button x:Name="CancelOrBackBtn" Content="Отмена" Style="{DynamicResource KoffiSecondaryButton}"
+                           Padding="16,7" Click="CancelOrBackBtn_Click" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                    <ui:ProgressRing x:Name="BusyRing" Width="18" Height="18" IsIndeterminate="True"
+                                     Visibility="Collapsed" Margin="0,0,10,0" VerticalAlignment="Center" />
+                    <ui:Button x:Name="SubmitBtn" Content="Продолжить" Style="{DynamicResource KoffiPrimaryButton}"
+                               Padding="18,7" Click="SubmitBtn_Click" />
+                </StackPanel>
+            </DockPanel>
+        </StackPanel>
+    </Grid>
+</ui:FluentWindow>

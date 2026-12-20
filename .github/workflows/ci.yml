@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  build-and-test:
+  build-and-test-macos:
     name: Build & Test (macOS Apple Silicon)
     runs-on: macos-15
 
@@ -23,3 +23,22 @@ jobs:
 
       - name: Build release binary
         run: swift build -c release --arch arm64
+
+  build-and-test-windows:
+    name: Build & Test (Windows .NET 8)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "8.0.x"
+
+      - name: Run unit tests
+        run: dotnet test windows/KOFFi.sln --configuration Release
+
+      - name: Build release binary
+        run: dotnet build windows/KOFFi.sln --configuration Release --no-restore

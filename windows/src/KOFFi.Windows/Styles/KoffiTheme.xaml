@@ -1,0 +1,205 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                    xmlns:conv="clr-namespace:KOFFi.Windows.Converters">
+
+    <!-- Converters -->
+    <conv:BoolToVisibilityConverter x:Key="BoolToVis" />
+    <conv:BoolToVisibilityConverter x:Key="InverseBoolToVis" Invert="True" />
+    <conv:NonEmptyStringToVisibilityConverter x:Key="NonEmptyToVis" />
+    <conv:PositiveIntToVisibilityConverter x:Key="PositiveIntToVis" />
+    <conv:NullableToVisibilityConverter x:Key="NullToCollapsed" />
+    <conv:NullableToVisibilityConverter x:Key="NullToVisible" Invert="True" />
+
+    <!-- Adaptive Semantic Palette (updated dynamically on Light/Dark theme switch) -->
+    <SolidColorBrush x:Key="KoffiSuccessBrush" Color="#FF4ADE80" />
+    <SolidColorBrush x:Key="KoffiSuccessBgBrush" Color="#2822C55E" />
+    <SolidColorBrush x:Key="KoffiWarningBrush" Color="#FFFBBF24" />
+    <SolidColorBrush x:Key="KoffiWarningBgBrush" Color="#24F59E0B" />
+    <SolidColorBrush x:Key="KoffiDangerBrush" Color="#FFF87171" />
+    <SolidColorBrush x:Key="KoffiDangerBgBrush" Color="#24EF4444" />
+    <SolidColorBrush x:Key="KoffiAccentBrush" Color="#FF60A5FA" />
+    <SolidColorBrush x:Key="KoffiAccentBgBrush" Color="#283B82F6" />
+    <SolidColorBrush x:Key="KoffiPrimaryButtonBg" Color="#FF0078D4" />
+    <SolidColorBrush x:Key="KoffiPrimaryButtonHoverBg" Color="#FF198CE6" />
+    <SolidColorBrush x:Key="KoffiPrimaryButtonPressedBg" Color="#FF0062AE" />
+    <SolidColorBrush x:Key="KoffiPopupBg" Color="#FF25262B" />
+    <SolidColorBrush x:Key="KoffiToastBg" Color="#F2222429" />
+    <SolidColorBrush x:Key="KoffiLogoTileBg" Color="#FF18191D" />
+
+    <!-- High-Contrast Fluent 2 Primary Button (always crisp white text on Windows 11 Blue) -->
+    <Style x:Key="KoffiPrimaryButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+        <Setter Property="Background" Value="{DynamicResource KoffiPrimaryButtonBg}" />
+        <Setter Property="MouseOverBackground" Value="{DynamicResource KoffiPrimaryButtonHoverBg}" />
+        <Setter Property="PressedBackground" Value="{DynamicResource KoffiPrimaryButtonPressedBg}" />
+        <Setter Property="Foreground" Value="#FFFFFFFF" />
+        <Setter Property="PressedForeground" Value="#E6FFFFFF" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <!-- Fluent 2 Secondary Button -->
+    <Style x:Key="KoffiSecondaryButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+        <Setter Property="Appearance" Value="Secondary" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+
+    <!-- Subtle Icon Button (calm at rest, crisp on hover — matches macOS Store cards) -->
+    <Style x:Key="KoffiSubtleIconButton" TargetType="ui:Button" BasedOn="{StaticResource {x:Type ui:Button}}">
+        <Setter Property="Appearance" Value="Secondary" />
+        <Setter Property="CornerRadius" Value="8" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Opacity" Value="0.52" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Opacity" Value="1.0" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Fluent 2 Card Container -->
+    <Style x:Key="KoffiCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+        <Setter Property="Padding" Value="16" />
+    </Style>
+
+    <!-- Fluent 2 Elevated Flyout / Popover Surface -->
+    <Style x:Key="KoffiFlyoutCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource KoffiPopupBg}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
+
+    <!-- Fluent 2 InfoBar Banner -->
+    <Style x:Key="KoffiWarningBarStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource KoffiWarningBgBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="14,12" />
+    </Style>
+
+    <!-- Interactive App Card / List Row -->
+    <Style x:Key="KoffiAppCardStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="11" />
+        <Setter Property="Padding" Value="12,10" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Subtle Row Container with Hover Highlight -->
+    <Style x:Key="KoffiListRowStyle" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorDefaultBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="10" />
+        <Setter Property="Padding" Value="12,10" />
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="Background" Value="{DynamicResource CardBackgroundFillColorSecondaryBrush}" />
+                <Setter Property="BorderBrush" Value="{DynamicResource ControlStrongStrokeColorDefaultBrush}" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+
+    <!-- Capsule Badge -->
+    <Style x:Key="KoffiCapsuleStyle" TargetType="Border">
+        <Setter Property="CornerRadius" Value="99" />
+        <Setter Property="Padding" Value="8,2" />
+        <Setter Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource CardStrokeColorDefaultBrush}" />
+        <Setter Property="BorderThickness" Value="0.8" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <!-- Windows 11 NavigationView Sidebar Button (with 3px left accent pill) -->
+    <Style x:Key="KoffiSidebarNavButton" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="10,9" />
+        <Setter Property="Margin" Value="8,2" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Root"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="8"
+                            Padding="{TemplateBinding Padding}">
+                        <Grid>
+                            <Border x:Name="ActiveIndicator"
+                                    Width="3" Height="16"
+                                    CornerRadius="2"
+                                    HorizontalAlignment="Left"
+                                    VerticalAlignment="Center"
+                                    Margin="-10,0,0,0"
+                                    Background="{DynamicResource KoffiPrimaryButtonBg}"
+                                    Visibility="Collapsed" />
+                            <ContentPresenter Margin="2,0,0,0"
+                                              HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                              VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Root" Property="Background" Value="{DynamicResource SubtleFillColorTertiaryBrush}" />
+                            <Setter TargetName="ActiveIndicator" Property="Visibility" Value="Visible" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+    <!-- Segmented Filter Pill RadioButton -->
+    <Style x:Key="KoffiSegmentButton" TargetType="RadioButton">
+        <Setter Property="Foreground" Value="{DynamicResource TextFillColorSecondaryBrush}" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Padding" Value="12,5" />
+        <Setter Property="FontSize" Value="12" />
+        <Setter Property="FontWeight" Value="Medium" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="RadioButton">
+                    <Border x:Name="Pill"
+                            Background="{TemplateBinding Background}"
+                            CornerRadius="6"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="IsMouseOver" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource SubtleFillColorSecondaryBrush}" />
+                            <Setter Property="Foreground" Value="{DynamicResource TextFillColorPrimaryBrush}" />
+                        </Trigger>
+                        <Trigger Property="IsChecked" Value="True">
+                            <Setter TargetName="Pill" Property="Background" Value="{DynamicResource KoffiPrimaryButtonBg}" />
+                            <Setter Property="Foreground" Value="#FFFFFFFF" />
+                            <Setter Property="FontWeight" Value="SemiBold" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+
+</ResourceDictionary>
